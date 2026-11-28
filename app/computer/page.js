@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const subjects = [
   'التربية الإسلامية',
@@ -15,16 +15,18 @@ const subjects = [
   'الحاسوب',
 ];
 
-const emptyNotes = {
-  positive: '',
-  negative: '',
-  notes: '',
-};
+const emptyNotes = { positive: '', negative: '', notes: '' };
 
-const number = new Intl.NumberFormat('ar-IQ');
+const number = new Intl.NumberFormat('ar-IQ', {
+  maximumFractionDigits: 2,
+});
+
+const percentage = new Intl.NumberFormat('ar-IQ', {
+  style: 'percent',
+  maximumFractionDigits: 2,
+});
 
 const alphabetical = new Intl.Collator('ar-IQ', {
-  usage: 'sort',
   sensitivity: 'base',
   numeric: true,
 });
@@ -50,30 +52,27 @@ function compareNames(a, b) {
 }
 
 function gradeOrder(value) {
-  const normalized = String(value || '')
-    .replace(/[أإآ]/g, 'ا')
-    .trim();
+  const name = String(value || '').replace(/[أإآ]/g, 'ا');
 
-  const names = [
-    'الاول',
-    'الثاني',
-    'الثالث',
-    'الرابع',
-    'الخامس',
-    'السادس',
-  ];
-
-  const index = names.findIndex(name => normalized.includes(name));
+  const index = [
+    'الاول', 'الثاني', 'الثالث',
+    'الرابع', 'الخامس', 'السادس',
+  ].findIndex(item => name.includes(item));
 
   return index === -1 ? 100 : index;
 }
 
-function sortRoster(rows) {
-  return [...rows].sort((a, b) =>
+function compareClasses(a, b) {
+  return (
     gradeOrder(a.grade) - gradeOrder(b.grade) ||
     alphabetical.compare(a.grade || '', b.grade || '') ||
-    alphabetical.compare(a.section || '', b.section || '') ||
-    compareNames(a, b)
+    alphabetical.compare(a.section || '', b.section || '')
+  );
+}
+
+function sortRoster(rows) {
+  return [...rows].sort((a, b) =>
+    compareClasses(a, b) || compareNames(a, b)
   );
 }
 
@@ -92,10 +91,27 @@ function monthLabel(month) {
 }
 
 function percent(done, total) {
-  return new Intl.NumberFormat('ar-IQ', {
-    style: 'percent',
-    maximumFractionDigits: 1,
-  }).format(total ? done / total : 0);
+  return percentage.format(total ? done / total : 0);
+}
+
+function askExamName() {
+  const value = window.prompt(
+    'اكتب اسم الشهر أو الامتحان كما تريد ظهوره في الملف:',
+    'الشهر الأول'
+  );
+
+  if (value === null) throw new Error('تم إلغاء التنزيل.');
+
+  const name = value.trim();
+
+  if (!name) throw new Error('اكتب اسم الامتحان.');
+  if (name.length > 60) throw new Error('الاسم يجب ألا يتجاوز ٦٠ حرفاً.');
+
+  return name;
+}
+
+function safeFileName(value) {
+  return String(value).replace(/[\\/:*?"<>|]/g, '-').trim();
 }
 
 async function request(url, options = {}) {
@@ -138,59 +154,17 @@ function useUnsavedWarning(dirty) {
     }
 
     window.addEventListener('beforeunload', warn);
-
-    return () => {
-      window.removeEventListener('beforeunload', warn);
-    };
+    return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 }
 
 function mergeRows(previous, incoming, getKey) {
-  const rows = new Map(
-    previous.map(row => [getKey(row), row])
-  );
-
-  for (const row of incoming) {
-    rows.set(getKey(row), row);
-  }
-
-  return [...rows.values()];
+  const result = new Map(previous.map(row => [getKey(row), row]));
+  for (const row of incoming) result.set(getKey(row), row);
+  return [...result.values()];
 }
 
-/* صناعة ملفات PDF */
-async function exportBook(students, options) {
-  const monthly = options.kind === 'monthly';
-  const orderedStudents = sortRoster(students);
-
-  if (!orderedStudents.length) {
-    throw new Error('لا يوجد طلاب لتنزيل بطاقاتهم.');
-  }
-
-  let printedMonth = '';
-
-  if (monthly) {
-    const entered = window.prompt(
-      'اكتب اسم الشهر أو الامتحان كما تريد ظهوره على البطاقات:',
-      'الشهر الأول'
-    );
-
-    if (entered === null) {
-      throw new Error('تم إلغاء تنزيل البطاقات.');
-    }
-
-    printedMonth = entered.trim();
-
-    if (!printedMonth) {
-      throw new Error('اكتب اسم الشهر، مثل: الشهر الأول.');
-    }
-
-    if (printedMonth.length > 60) {
-      throw new Error('اسم الشهر يجب ألا يتجاوز ٦٠ حرفاً.');
-    }
-  }
-
-  const { jsPDF } = await import('jspdf');
-
+async function loadBrand() {
   await document.fonts.load('400 24px "IBM Plex Sans Arabic"');
   await document.fonts.load('700 24px "IBM Plex Sans Arabic"');
   await document.fonts.ready;
@@ -202,37 +176,1226 @@ async function exportBook(students, options) {
     await logo.decode();
   } catch {
     throw new Error(
-      'تعذّر تحميل الشعار. ضع الصورة داخل public باسم hanan-logo-new.png.'
+      'تعذّر تحميل الشعار. ضع hanan-logo-new.png داخل مجلد public.'
     );
   }
 
-  const grades = new Map(
-    (options.grades || []).map(row => [
-      scoreKey(row.student_id, row.subject),
-      row.score,
-    ])
+  return logo;
+}
+
+async function loadPdfAssets() {
+  const [{ jsPDF }, logo] = await Promise.all([
+    import('jspdf'),
+    loadBrand(),
+  ]);
+
+  return { jsPDF, logo };
+}
+
+function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* الدرجات الصالحة فقط، مع احتساب الصفر واستبعاد الخانات الفارغة */
+function validGradeEntries(students, rows) {
+  const roster = new Map(
+    students.map(student => [String(student.id), student])
   );
 
-  const notes = new Map(
-    (options.notes || []).map(row => [
-      String(row.student_id),
-      row,
-    ])
+  const unique = new Map();
+
+  for (const row of rows) {
+    const student = roster.get(String(row.student_id));
+
+    if (!student || !subjects.includes(row.subject)) continue;
+
+    if (
+      row.score === null ||
+      row.score === undefined ||
+      (typeof row.score === 'string' && !row.score.trim())
+    ) continue;
+
+    if (
+      typeof row.score !== 'number' &&
+      typeof row.score !== 'string'
+    ) continue;
+
+    const score = Number(row.score);
+
+    if (!Number.isFinite(score) || score < 0 || score > 100) continue;
+
+    unique.set(scoreKey(student.id, row.subject), {
+      student,
+      subject: row.subject,
+      score,
+    });
+  }
+
+  return [...unique.values()];
+}
+
+/* حساب بيانات البلاغ */
+function buildMissingRows(students, rows) {
+  const entered = new Set(
+    validGradeEntries(students, rows).map(item =>
+      scoreKey(item.student.id, item.subject)
+    )
   );
 
-  const advisors = new Map(
-    (options.advisors || []).map(row => [
-      classKey(row.grade, row.section),
-      row.advisor_name,
-    ])
+  const groups = new Map();
+
+  for (const student of sortRoster(students)) {
+    const key = classKey(student.grade, student.section);
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        grade: student.grade,
+        section: student.section,
+        students: [],
+      });
+    }
+
+    groups.get(key).students.push(student);
+  }
+
+  const result = [];
+
+  for (const group of groups.values()) {
+    for (const subject of subjects) {
+      const total = group.students.length;
+
+      const completed = group.students.filter(student =>
+        entered.has(scoreKey(student.id, subject))
+      ).length;
+
+      const missing = total - completed;
+
+      if (missing > 0) {
+        result.push({
+          key: JSON.stringify([group.grade, group.section, subject]),
+          grade: group.grade,
+          section: group.section,
+          subject,
+          total,
+          completed,
+          missing,
+        });
+      }
+    }
+  }
+
+  return result;
+}
+
+function sortNoticeRows(rows, order = 'class') {
+  return [...rows].sort((a, b) =>
+    order === 'subject'
+      ? alphabetical.compare(a.subject, b.subject) ||
+        compareClasses(a, b)
+      : compareClasses(a, b) ||
+        subjects.indexOf(a.subject) - subjects.indexOf(b.subject)
+  );
+}
+
+/* إنشاء صورة البلاغ من السطور المختارة فقط */
+async function createNoticeImage(rows, config) {
+  if (!rows.length) throw new Error('اختر سطراً واحداً على الأقل.');
+  if (!config.examName.trim()) throw new Error('اكتب اسم الامتحان.');
+  if (!config.title.trim()) throw new Error('اكتب عنوان البلاغ.');
+
+  const logo = await loadBrand();
+  const ordered = sortNoticeRows(rows, config.order);
+
+  const canvas = document.createElement('canvas');
+  const imageWidth = 1600;
+  const margin = 70;
+  const right = imageWidth - margin;
+  const tableWidth = imageWidth - margin * 2;
+  const font = '"IBM Plex Sans Arabic", Tahoma, Arial, sans-serif';
+
+  canvas.width = imageWidth;
+
+  let ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('تعذّر تجهيز صورة البلاغ.');
+
+  function wrap(value, maxWidth, size) {
+    ctx.font = `400 ${size}px ${font}`;
+    const lines = [];
+
+    for (const block of String(value || '').split('\n')) {
+      let current = '';
+
+      for (const word of block.split(/\s+/).filter(Boolean)) {
+        const next = current ? `${current} ${word}` : word;
+
+        if (current && ctx.measureText(next).width > maxWidth) {
+          lines.push(current);
+          current = word;
+        } else {
+          current = next;
+        }
+      }
+
+      if (current) lines.push(current);
+    }
+
+    return lines;
+  }
+
+  const messageLines = wrap(config.message.trim(), tableWidth, 27);
+  const tableTop = 355 + messageLines.length * 43;
+  const headerHeight = 72;
+  const rowHeight = 72;
+
+  const imageHeight =
+    tableTop + headerHeight + ordered.length * rowHeight + 145;
+
+  if (imageHeight > 16000) {
+    throw new Error(
+      'الصورة طويلة جداً. قلّل عدد السطور المختارة أو نزّل بلاغاً لكل صف.'
+    );
+  }
+
+  canvas.height = imageHeight;
+  ctx = canvas.getContext('2d');
+
+  function text(
+    value, x, y, size = 27, bold = false,
+    align = 'right', max = tableWidth, color = '#213c4e'
+  ) {
+    ctx.direction = 'rtl';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.font = `${bold ? '700' : '400'} ${size}px ${font}`;
+    ctx.fillText(String(value), x, y, max);
+  }
+
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.strokeStyle = '#cddfe9';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(28, 28, imageWidth - 56, imageHeight - 56);
+
+  ctx.fillStyle = '#edf5fa';
+  ctx.fillRect(margin, 65, tableWidth, 180);
+
+  const scale = Math.min(
+    135 / logo.naturalWidth,
+    135 / logo.naturalHeight
   );
 
-  const ratings = new Map(
-    (options.ratings || []).map(row => [
-      scoreKey(row.student_id, row.subject),
-      row.rating,
-    ])
+  const logoWidth = logo.naturalWidth * scale;
+  const logoHeight = logo.naturalHeight * scale;
+
+  ctx.drawImage(
+    logo,
+    right - 165 + (135 - logoWidth) / 2,
+    85 + (135 - logoHeight) / 2,
+    logoWidth,
+    logoHeight
   );
+
+  text(
+    'ثانوية حنان الأهلية للبنين',
+    right - 195, 112, 37, true, 'right', 1150
+  );
+
+  text(
+    config.title.trim(),
+    right - 195, 175, 39, true, 'right', 1150, '#286b94'
+  );
+
+  text(
+    `الامتحان: ${config.examName.trim()}`,
+    right, 285, 30, true, 'right',
+    config.showDate ? 1050 : tableWidth
+  );
+
+  if (config.showDate) {
+    text(`التاريخ: ${today()}`, margin, 285, 24, false, 'left', 350);
+  }
+
+  messageLines.forEach((value, index) => {
+    text(value, right, 335 + index * 43, 27);
+  });
+
+  const columns = config.showCounts
+    ? [
+        { title: 'الصف', width: 300 },
+        { title: 'الشعبة', width: 120 },
+        { title: 'المادة', width: 390 },
+        { title: 'عدد الطلاب', width: 210 },
+        { title: 'المدخلة', width: 210 },
+        { title: 'الناقصة', width: 230 },
+      ]
+    : [
+        { title: 'الصف', width: 380 },
+        { title: 'الشعبة', width: 140 },
+        { title: 'المادة', width: 470 },
+        { title: 'الحالة', width: 470 },
+      ];
+
+  ctx.fillStyle = '#286b94';
+  ctx.fillRect(margin, tableTop, tableWidth, headerHeight);
+
+  let x = right;
+
+  for (const column of columns) {
+    text(
+      column.title, x - column.width / 2,
+      tableTop + headerHeight / 2,
+      27, true, 'center', column.width - 20, '#fff'
+    );
+
+    x -= column.width;
+  }
+
+  ordered.forEach((row, index) => {
+    const y = tableTop + headerHeight + index * rowHeight;
+
+    ctx.fillStyle = index % 2 ? '#f1f7fb' : '#fff';
+    ctx.fillRect(margin, y, tableWidth, rowHeight);
+
+    const values = config.showCounts
+      ? [
+          row.grade,
+          row.section,
+          row.subject,
+          number.format(row.total),
+          number.format(row.completed),
+          number.format(row.missing),
+        ]
+      : [
+          row.grade,
+          row.section,
+          row.subject,
+          row.completed === 0
+            ? 'لم تُدخل الدرجات بعد'
+            : 'التقييم غير مكتمل',
+        ];
+
+    let columnRight = right;
+
+    columns.forEach((column, columnIndex) => {
+      const last = columnIndex === columns.length - 1;
+
+      if (last) {
+        ctx.fillStyle = '#fff0eb';
+        ctx.fillRect(
+          columnRight - column.width, y,
+          column.width, rowHeight
+        );
+      }
+
+      text(
+        values[columnIndex],
+        columnRight - column.width / 2,
+        y + rowHeight / 2,
+        config.showCounts && columnIndex >= 3 ? 30 : 26,
+        last,
+        'center',
+        column.width - 22,
+        last ? '#a54028' : '#213c4e'
+      );
+
+      columnRight -= column.width;
+    });
+
+    ctx.strokeStyle = '#d5e3ec';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(margin, y + rowHeight);
+    ctx.lineTo(right, y + rowHeight);
+    ctx.stroke();
+  });
+
+  const tableBottom =
+    tableTop + headerHeight + ordered.length * rowHeight;
+
+  ctx.strokeStyle = '#b8cfdd';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(
+    margin, tableTop, tableWidth, tableBottom - tableTop
+  );
+
+  text(
+    'المواد والشعب أعلاه لم يكتمل إدخال درجاتها بعد.',
+    right, tableBottom + 48, 27, true
+  );
+
+  text(
+    'الخانة الفارغة تُحسب ناقصة، أما الصفر فيُحسب درجة مدخلة.',
+    right, tableBottom + 96, 22, false, 'right',
+    tableWidth, '#607a8c'
+  );
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error('تعذّر إنشاء صورة البلاغ.'));
+    }, 'image/png');
+  });
+}
+
+/* نافذة تنظيم البلاغ */
+function NoticeEditor({ draft, onClose }) {
+  const dialogRef = useRef(null);
+
+  const [selected, setSelected] = useState(
+    () => new Set(draft.rows.map(row => row.key))
+  );
+
+  const [config, setConfig] = useState({
+    title: 'بلاغ الدرجات غير المكتملة',
+    examName: 'الشهر الأول',
+    message: 'يرجى استكمال درجات المواد والشعب المبيّنة أدناه.',
+    order: 'class',
+    showCounts: true,
+    showDate: true,
+  });
+
+  const [filterSubject, setFilterSubject] = useState('');
+  const [filterGrade, setFilterGrade] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+
+    if (dialog && !dialog.open) dialog.showModal();
+
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    setPreview(null);
+    setMessage('');
+    setError('');
+  }, [config, selected]);
+
+  useEffect(() => {
+    return () => {
+      if (preview?.url) URL.revokeObjectURL(preview.url);
+    };
+  }, [preview]);
+
+  const grades = [...new Set(draft.rows.map(row => row.grade))];
+  const materials = subjects.filter(subject =>
+    draft.rows.some(row => row.subject === subject)
+  );
+
+  const visible = sortNoticeRows(
+    draft.rows.filter(row =>
+      (!filterSubject || row.subject === filterSubject) &&
+      (!filterGrade || row.grade === filterGrade)
+    ),
+    config.order
+  );
+
+  const chosen = sortNoticeRows(
+    draft.rows.filter(row => selected.has(row.key)),
+    config.order
+  );
+
+  const allVisibleSelected =
+    visible.length > 0 &&
+    visible.every(row => selected.has(row.key));
+
+  function updateConfig(field, value) {
+    setConfig(previous => ({ ...previous, [field]: value }));
+  }
+
+  function toggle(key) {
+    if (generating) return;
+
+    setSelected(previous => {
+      const next = new Set(previous);
+
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+
+      return next;
+    });
+  }
+
+  function selectVisible(include) {
+    setSelected(previous => {
+      const next = new Set(previous);
+
+      for (const row of visible) {
+        if (include) next.add(row.key);
+        else next.delete(row.key);
+      }
+
+      return next;
+    });
+  }
+
+  async function generate(download = false) {
+    if (generating) return;
+
+    setGenerating(true);
+    setError('');
+    setMessage('');
+
+    try {
+      if (!chosen.length) {
+        throw new Error('اختر سطراً واحداً على الأقل.');
+      }
+
+      const blob = preview?.blob ||
+        await createNoticeImage(chosen, config);
+
+      if (!preview) {
+        setPreview({
+          blob,
+          url: URL.createObjectURL(blob),
+        });
+      }
+
+      if (download) {
+        downloadBlob(
+          blob,
+          `بلاغ-${safeFileName(config.examName)}-${draft.month}.png`
+        );
+
+        setMessage('تم تنزيل الصورة بالسطور المختارة فقط.');
+      } else {
+        setMessage('هذه معاينة الصورة التي سيتم تنزيلها.');
+      }
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="cp-notice-dialog"
+      aria-labelledby="notice-editor-title"
+      onCancel={event => {
+        event.preventDefault();
+        if (!generating) onClose();
+      }}
+    >
+      <div className="cp-dialog-header">
+        <div>
+          <span className="cp-badge">تنظيم الصورة قبل التنزيل</span>
+          <h2 id="notice-editor-title">تعديل بلاغ الدرجات الناقصة</h2>
+          <p className="cp-muted">
+            استبعد أي مادة أو شعبة لا تريد ظهورها. الدرجات الأصلية لا تتغير.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="cp-quiet"
+          disabled={generating}
+          onClick={onClose}
+        >
+          إغلاق
+        </button>
+      </div>
+
+      <div className="cp-dialog-body">
+        <div className="cp-filters">
+          <label>
+            عنوان البلاغ
+            <input
+              value={config.title}
+              maxLength={100}
+              disabled={generating}
+              onChange={event => updateConfig('title', event.target.value)}
+            />
+          </label>
+
+          <label>
+            اسم الامتحان
+            <input
+              value={config.examName}
+              maxLength={60}
+              disabled={generating}
+              onChange={event => updateConfig('examName', event.target.value)}
+            />
+          </label>
+
+          <label>
+            ترتيب الصورة
+            <select
+              value={config.order}
+              disabled={generating}
+              onChange={event => updateConfig('order', event.target.value)}
+            >
+              <option value="class">حسب الصف ثم المادة</option>
+              <option value="subject">حسب المادة ثم الصف</option>
+            </select>
+          </label>
+        </div>
+
+        <label>
+          النص أعلى الجدول
+          <textarea
+            rows={2}
+            maxLength={400}
+            value={config.message}
+            disabled={generating}
+            onChange={event => updateConfig('message', event.target.value)}
+          />
+        </label>
+
+        <div className="cp-notice-options">
+          <label className="cp-checkbox-label">
+            <input
+              type="checkbox"
+              checked={config.showCounts}
+              disabled={generating}
+              onChange={event => updateConfig('showCounts', event.target.checked)}
+            />
+            إظهار أعداد الطلاب والدرجات الناقصة
+          </label>
+
+          <label className="cp-checkbox-label">
+            <input
+              type="checkbox"
+              checked={config.showDate}
+              disabled={generating}
+              onChange={event => updateConfig('showDate', event.target.checked)}
+            />
+            إظهار تاريخ البلاغ
+          </label>
+        </div>
+
+        <div className="cp-notice-selection">
+          <div className="cp-toolbar">
+            <div>
+              <h3>اختر ما يظهر داخل الصورة</h3>
+              <p className="cp-muted">
+                المختار: {number.format(chosen.length)}
+                {' من '}
+                {number.format(draft.rows.length)} سطر
+              </p>
+            </div>
+
+            <div className="cp-actions">
+              <button
+                type="button"
+                className="cp-quiet"
+                disabled={generating}
+                onClick={() => setSelected(new Set(draft.rows.map(row => row.key)))}
+              >
+                تحديد الكل
+              </button>
+              <button
+                type="button"
+                className="cp-quiet"
+                disabled={generating}
+                onClick={() => setSelected(new Set())}
+              >
+                إلغاء تحديد الكل
+              </button>
+            </div>
+          </div>
+
+          <div className="cp-filters">
+            <label>
+              تصفية حسب المادة
+              <select
+                value={filterSubject}
+                disabled={generating}
+                onChange={event => setFilterSubject(event.target.value)}
+              >
+                <option value="">كل المواد</option>
+                {materials.map(subject => (
+                  <option key={subject}>{subject}</option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              تصفية حسب الصف
+              <select
+                value={filterGrade}
+                disabled={generating}
+                onChange={event => setFilterGrade(event.target.value)}
+              >
+                <option value="">كل الصفوف</option>
+                {grades.map(grade => <option key={grade}>{grade}</option>)}
+              </select>
+            </label>
+          </div>
+
+          <div className="cp-actions">
+            <button
+              type="button"
+              className="cp-quiet"
+              disabled={generating || !visible.length}
+              onClick={() => selectVisible(true)}
+            >
+              تحديد السطور المعروضة
+            </button>
+            <button
+              type="button"
+              className="cp-danger"
+              disabled={generating || !visible.length}
+              onClick={() => selectVisible(false)}
+            >
+              استبعاد السطور المعروضة
+            </button>
+          </div>
+
+          <div className="cp-table cp-notice-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    <input
+                      type="checkbox"
+                      aria-label="تحديد جميع السطور المعروضة"
+                      checked={allVisibleSelected}
+                      disabled={generating || !visible.length}
+                      onChange={event => selectVisible(event.target.checked)}
+                    />
+                  </th>
+                  <th>الصف</th>
+                  <th>الشعبة</th>
+                  <th>المادة</th>
+                  <th>الطلاب</th>
+                  <th>المدخلة</th>
+                  <th>الناقصة</th>
+                  <th>الإجراء</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {visible.map(row => {
+                  const included = selected.has(row.key);
+
+                  return (
+                    <tr key={row.key} className={included ? '' : 'cp-excluded-row'}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={included}
+                          disabled={generating}
+                          aria-label={`إظهار ${row.subject} ${row.grade} ${row.section}`}
+                          onChange={() => toggle(row.key)}
+                        />
+                      </td>
+                      <th scope="row">{row.grade}</th>
+                      <td>{row.section}</td>
+                      <td>{row.subject}</td>
+                      <td>{number.format(row.total)}</td>
+                      <td>{number.format(row.completed)}</td>
+                      <td className="cp-missing-count">{number.format(row.missing)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className={included ? 'cp-danger' : 'cp-quiet'}
+                          disabled={generating}
+                          onClick={() => toggle(row.key)}
+                        >
+                          {included ? 'استبعاد' : 'استعادة'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {!visible.length && (
+            <p className="cp-muted">لا توجد سطور مطابقة للتصفية.</p>
+          )}
+
+          <p className="cp-muted">
+            التصفية وحدها لا تستبعد السطور. استخدم علامة الاختيار أو زر الاستبعاد.
+          </p>
+        </div>
+
+        {error && <p className="cp-error" role="alert">{error}</p>}
+        {message && <p className="cp-message" role="status">{message}</p>}
+
+        {preview && (
+          <section className="cp-notice-preview">
+            <h3>معاينة الصورة</h3>
+            <img src={preview.url} alt="معاينة بلاغ الدرجات الناقصة بالسطور المختارة" />
+          </section>
+        )}
+      </div>
+
+      <div className="cp-dialog-footer">
+        <span>{number.format(chosen.length)} سطر سيظهر بالصورة</span>
+        <div className="cp-actions">
+          <button
+            type="button"
+            className="cp-quiet"
+            disabled={generating || !chosen.length}
+            onClick={() => generate(false)}
+          >
+            {generating ? 'جارٍ التجهيز…' : 'معاينة الصورة'}
+          </button>
+          <button
+            type="button"
+            disabled={generating || !chosen.length}
+            onClick={() => generate(true)}
+          >
+            تنزيل الصورة المختارة
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+/* حساب الإحصائيات */
+function buildExamStats(students, rows) {
+  const entries = validGradeEntries(students, rows);
+
+  function summarize(items) {
+    let total = 0;
+    let passed = 0;
+    let highest = -Infinity;
+    let lowest = Infinity;
+
+    const bands = [0, 0, 0, 0, 0, 0];
+
+    for (const item of items) {
+      total += item.score;
+      if (item.score >= 50) passed += 1;
+      highest = Math.max(highest, item.score);
+      lowest = Math.min(lowest, item.score);
+
+      const band = item.score < 50 ? 0
+        : item.score < 60 ? 1
+        : item.score < 70 ? 2
+        : item.score < 80 ? 3
+        : item.score < 90 ? 4
+        : 5;
+
+      bands[band] += 1;
+    }
+
+    return {
+      count: items.length,
+      passed,
+      failed: items.length - passed,
+      rate: passed / items.length,
+      average: total / items.length,
+      highest,
+      lowest,
+      bands,
+    };
+  }
+
+  const materials = subjects.map(subject => {
+    const items = entries.filter(item => item.subject === subject);
+    return items.length
+      ? { subject, items, ...summarize(items) }
+      : null;
+  }).filter(Boolean);
+
+  const ranked = [...materials].sort((a, b) =>
+    b.passed * a.count - a.passed * b.count ||
+    alphabetical.compare(a.subject, b.subject)
+  );
+
+  const best = ranked[0];
+  const worst = ranked[ranked.length - 1];
+  const classes = new Map();
+
+  for (const student of sortRoster(students)) {
+    classes.set(classKey(student.grade, student.section), {
+      grade: student.grade,
+      section: student.section,
+    });
+  }
+
+  const comparisons = [];
+
+  for (const group of classes.values()) {
+    for (const subject of subjects) {
+      const items = entries.filter(item =>
+        item.student.grade === group.grade &&
+        item.student.section === group.section &&
+        item.subject === subject
+      );
+
+      if (items.length) {
+        comparisons.push({ ...group, subject, ...summarize(items) });
+      }
+    }
+  }
+
+  return {
+    materials,
+    ranked,
+    comparisons,
+    best: best ? materials.filter(
+      item => item.passed * best.count === best.passed * item.count
+    ) : [],
+    worst: worst ? materials.filter(
+      item => item.passed * worst.count === worst.passed * item.count
+    ) : [],
+  };
+}
+
+/* تقرير الإحصائيات PDF مع مقدمة */
+async function exportExamStatistics(students, grades, options) {
+  const stats = buildExamStats(students, grades);
+
+  if (!stats.materials.length) {
+    throw new Error('لا توجد درجات مدخلة لحساب الإحصائيات.');
+  }
+
+  const examName = askExamName();
+  const { jsPDF, logo } = await loadPdfAssets();
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1240;
+  canvas.height = 1754;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('تعذّر تجهيز تقرير الإحصائيات.');
+
+  const font = '"IBM Plex Sans Arabic", Tahoma, Arial, sans-serif';
+  const left = 60;
+  const right = 1180;
+  const width = right - left;
+  const bottom = 1610;
+
+  let y = 0;
+  let started = false;
+  let pageNumber = 0;
+
+  function text(value, x, top, size = 23, bold = false, align = 'right', max = width) {
+    ctx.direction = 'rtl';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.font = `${bold ? '700' : '400'} ${size}px ${font}`;
+    ctx.fillStyle = '#203a4d';
+    ctx.fillText(String(value), x, top, max);
+  }
+
+  function rule(top) {
+    ctx.strokeStyle = '#d4e2ec';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(right, top);
+    ctx.stroke();
+  }
+
+  function flush() {
+    rule(1650);
+    text(
+      'النجاح من ٥٠ من ١٠٠ — الخانات الفارغة مستبعدة من الحسابات',
+      right, 1680, 18, false, 'right', 950
+    );
+    text(`صفحة ${number.format(pageNumber)}`, left, 1680, 18, false, 'left', 160);
+
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, 210, 297);
+  }
+
+  function newPage() {
+    if (started) {
+      flush();
+      pdf.addPage();
+    }
+
+    started = true;
+    pageNumber += 1;
+
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#edf5fb';
+    ctx.fillRect(left, 45, width, 135);
+
+    const scale = Math.min(100 / logo.naturalWidth, 100 / logo.naturalHeight);
+
+    ctx.drawImage(
+      logo, right - 120, 61,
+      logo.naturalWidth * scale,
+      logo.naturalHeight * scale
+    );
+
+    text('ثانوية حنان الأهلية للبنين', right - 145, 80, 29, true, 'right', 930);
+    text(`إحصائيات الامتحان — ${examName}`, right - 145, 125, 26, true, 'right', 930);
+
+    const scope = [
+      `الصف: ${options.grade || 'كل الصفوف'}`,
+      `الشعبة: ${options.section || 'كل الشعب'}`,
+      options.search ? `البحث: ${options.search}` : '',
+      `الإصدار: ${today()}`,
+    ].filter(Boolean).join('   ·   ');
+
+    text(scope, right, 205, 18);
+    y = 245;
+  }
+
+  function ensure(height) {
+    if (y + height > bottom) newPage();
+  }
+
+  function section(title) {
+    ensure(90);
+    ctx.fillStyle = '#eaf3fa';
+    ctx.fillRect(left, y, width, 52);
+    text(title, right - 16, y + 26, 26, true);
+    y += 70;
+  }
+
+  function paragraph(value, size = 23, bold = false) {
+    ctx.font = `${bold ? '700' : '400'} ${size}px ${font}`;
+    const lines = [];
+    let current = '';
+
+    for (const word of String(value).split(/\s+/)) {
+      const next = current ? `${current} ${word}` : word;
+
+      if (current && ctx.measureText(next).width > width - 40) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+
+    if (current) lines.push(current);
+
+    for (const value of lines) {
+      ensure(36);
+      text(value, right - 20, y + 16, size, bold, 'right', width - 40);
+      y += 36;
+    }
+
+    y += 8;
+  }
+
+  function table(headers, rows, widths, height = 48) {
+    function header() {
+      ctx.fillStyle = '#dfeef8';
+      ctx.fillRect(left, y, width, height);
+      let x = right;
+
+      headers.forEach((label, index) => {
+        text(label, x - widths[index] / 2, y + height / 2, 20, true, 'center', widths[index] - 14);
+        x -= widths[index];
+      });
+
+      y += height;
+    }
+
+    ensure(height * 2);
+    header();
+
+    rows.forEach((row, rowIndex) => {
+      if (y + height > bottom) {
+        newPage();
+        header();
+      }
+
+      ctx.fillStyle = rowIndex % 2 ? '#f3f8fc' : '#fff';
+      ctx.fillRect(left, y, width, height);
+
+      let x = right;
+
+      row.forEach((value, index) => {
+        text(value, x - widths[index] / 2, y + height / 2, 21, false, 'center', widths[index] - 16);
+        x -= widths[index];
+      });
+
+      rule(y + height);
+      y += height;
+    });
+
+    y += 24;
+  }
+
+  newPage();
+
+  text('بسم الله الرحمن الرحيم', canvas.width / 2, y + 30, 35, true, 'center');
+  y += 80;
+
+  section('مقدمة التقرير');
+
+  paragraph('الحمد لله رب العالمين، والصلاة والسلام على سيدنا محمد وعلى آله وصحبه أجمعين.', 23);
+
+  paragraph(
+    `بحمد الله وتوفيقه، أنهينا امتحان ${examName}. ` +
+    'ونضع بين أيديكم هذا التقرير لعرض النتائج وتحليلها، ومتابعة المستوى الدراسي، وتحديد جوانب القوة والمواد التي تحتاج إلى اهتمام أكبر.',
+    23
+  );
+
+  section('ماذا يحتوي هذا التقرير؟');
+
+  [
+    '١. أعلى وأقل نسبة نجاح: تحديد المواد صاحبة أعلى وأقل نسبة، مع إظهار المواد المتساوية.',
+    '٢. إحصائيات المواد: نسب النجاح، ومتوسط الدرجات، وأعلى وأقل درجة، وأعداد الناجحين والراسبين بكل مادة.',
+    '٣. الرسوم البيانية: مقارنة نسب النجاح بين المواد بصورة بصرية واضحة.',
+    '٤. توزيع الدرجات: عرض الدرجات ضمن فئات تبدأ بأقل من ٥٠ وتنتهي بفئة ٩٠–١٠٠.',
+    '٥. مقارنة الصفوف والشعب: مقارنة نسبة النجاح ومتوسط الدرجات في المادة نفسها.',
+    '٦. قوائم المتابعة: أسماء الطلاب الراسبين في كل مادة ودرجاتهم لتسهيل المتابعة.',
+  ].forEach(value => paragraph(value, 22));
+
+  section('طريقة قراءة النتائج');
+
+  paragraph(
+    'درجة ٥٠ فأكثر نجاح، وأقل من ٥٠ رسوب. الخانة الفارغة «لم تُدخل» تعني أن الطالب لم يمتحن، وتُستبعد من الحسابات. أما الصفر فيدخل بوصفه درجة فعلية.',
+    22
+  );
+
+  paragraph(
+    'نسبة النجاح = عدد الناجحين في المادة ÷ عدد الطلاب الذين لديهم درجة مدخلة فيها × ١٠٠.',
+    22
+  );
+
+  paragraph('مع الشكر والتقدير لأساتذتنا الكرام على جهودهم، ونسأل الله لطلابنا دوام التوفيق والنجاح.', 22);
+
+  newPage();
+
+  section('أعلى نسبة نجاح');
+  paragraph(
+    `${stats.best.map(item => item.subject).join('، ')} — ${percentage.format(stats.best[0].rate)}`,
+    27
+  );
+
+  section('أقل نسبة نجاح');
+  paragraph(
+    `${stats.worst.map(item => item.subject).join('، ')} — ${percentage.format(stats.worst[0].rate)}`,
+    27
+  );
+
+  paragraph('المواد التي لا تحتوي على درجات مدخلة مستبعدة من المقارنة.', 19);
+
+  section('ترتيب المواد حسب نسبة النجاح');
+
+  table(
+    ['المادة', 'نسبة النجاح', 'المتوسط', 'أعلى درجة', 'أقل درجة', 'ناجح', 'راسب'],
+    stats.ranked.map(item => [
+      item.subject,
+      percentage.format(item.rate),
+      number.format(item.average),
+      number.format(item.highest),
+      number.format(item.lowest),
+      number.format(item.passed),
+      number.format(item.failed),
+    ]),
+    [300, 180, 150, 135, 135, 110, 110]
+  );
+
+  section('مقارنة نسب النجاح بيانياً');
+
+  for (const item of stats.ranked) {
+    ensure(56);
+
+    text(item.subject, right, y + 24, 22, false, 'right', 290);
+
+    ctx.fillStyle = '#e8eff5';
+    ctx.fillRect(185, y + 10, 660, 28);
+
+    ctx.fillStyle = '#397fa8';
+    ctx.fillRect(185 + 660 * (1 - item.rate), y + 10, 660 * item.rate, 28);
+
+    text(percentage.format(item.rate), 155, y + 24, 22, true, 'right', 100);
+    y += 54;
+  }
+
+  y += 20;
+
+  section('توزيع الدرجات في كل مادة');
+
+  table(
+    ['المادة', 'أقل من ٥٠', '٥٠ إلى <٦٠', '٦٠ إلى <٧٠', '٧٠ إلى <٨٠', '٨٠ إلى <٩٠', '٩٠ إلى ١٠٠'],
+    stats.materials.map(item => [
+      item.subject,
+      ...item.bands.map(value => number.format(value)),
+    ]),
+    [280, 140, 140, 140, 140, 140, 140]
+  );
+
+  section('مقارنة الصفوف والشعب في كل مادة');
+
+  table(
+    ['المادة', 'الصف', 'الشعبة', 'نسبة النجاح', 'المتوسط', 'ناجح', 'راسب'],
+    stats.comparisons.map(item => [
+      item.subject,
+      item.grade,
+      item.section,
+      percentage.format(item.rate),
+      number.format(item.average),
+      number.format(item.passed),
+      number.format(item.failed),
+    ]),
+    [270, 270, 90, 170, 120, 100, 100]
+  );
+
+  section('قوائم الطلاب الراسبين حسب المادة');
+
+  for (const material of stats.materials) {
+    const failed = material.items
+      .filter(item => item.score < 50)
+      .sort((a, b) => a.score - b.score || compareNames(a.student, b.student));
+
+    ensure(120);
+    paragraph(material.subject, 25);
+
+    if (!failed.length) {
+      paragraph('لا يوجد طلاب راسبون ضمن الدرجات المدخلة لهذه المادة.', 21);
+      continue;
+    }
+
+    table(
+      ['اسم الطالب', 'الصف', 'الشعبة', 'الدرجة'],
+      failed.map(item => [
+        item.student.full_name,
+        item.student.grade,
+        item.student.section,
+        number.format(item.score),
+      ]),
+      [500, 340, 130, 150]
+    );
+  }
+
+  flush();
+
+  pdf.save(`إحصائيات-${safeFileName(examName)}-${options.month}.pdf`);
+}
+
+/* بطاقات الطلاب: طالبان في ورقة A4 */
+async function exportBook(students, options) {
+  const monthly = options.kind === 'monthly';
+  const ordered = sortRoster(students);
+
+  if (!ordered.length) throw new Error('لا يوجد طلاب لتنزيل بطاقاتهم.');
+
+  const examName = monthly ? askExamName() : '';
+  const { jsPDF, logo } = await loadPdfAssets();
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -246,24 +1409,29 @@ async function exportBook(students, options) {
   canvas.height = 2263;
 
   const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('تعذّر تجهيز PDF.');
 
-  if (!ctx) {
-    throw new Error('تعذّر تجهيز صفحات PDF.');
-  }
+  const scores = new Map((options.grades || []).map(row => [
+    scoreKey(row.student_id, row.subject), row.score,
+  ]));
+
+  const ratings = new Map((options.ratings || []).map(row => [
+    scoreKey(row.student_id, row.subject), row.rating,
+  ]));
+
+  const notes = new Map((options.notes || []).map(row => [
+    String(row.student_id), row,
+  ]));
+
+  const advisors = new Map((options.advisors || []).map(row => [
+    classKey(row.grade, row.section), row.advisor_name,
+  ]));
 
   const accent = monthly ? '#34799b' : '#27664c';
   const pale = monthly ? '#e5f2f8' : '#e9f3ec';
   const font = '"IBM Plex Sans Arabic", Tahoma, Arial, sans-serif';
 
-  function text(
-    value,
-    x,
-    y,
-    size = 26,
-    bold = false,
-    align = 'right',
-    max = 1300
-  ) {
+  function text(value, x, y, size = 26, bold = false, align = 'right', max = 1300) {
     ctx.direction = 'rtl';
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
@@ -281,40 +1449,33 @@ async function exportBook(students, options) {
 
   function wrap(value, width, size) {
     ctx.font = `400 ${size}px ${font}`;
-    const result = [];
+    const lines = [];
 
-    for (const paragraph of String(value).split('\n')) {
+    for (const block of String(value).split('\n')) {
       let current = '';
 
-      for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      for (const word of block.split(/\s+/).filter(Boolean)) {
         const next = current ? `${current} ${word}` : word;
 
         if (current && ctx.measureText(next).width > width) {
-          result.push(current);
+          lines.push(current);
           current = word;
         } else {
           current = next;
         }
       }
 
-      result.push(current);
+      lines.push(current);
     }
 
-    return result;
+    return lines;
   }
 
-  function paragraph(
-    value,
-    x,
-    y,
-    width,
-    height,
-    initialSize = 23
-  ) {
+  function paragraph(value, x, y, width, height, initial = 23) {
     const content = String(value ?? '').trim();
     if (!content) return;
 
-    let size = initialSize;
+    let size = initial;
     let lines = wrap(content, width, size);
 
     while (size > 10 && lines.length * size * 1.55 > height) {
@@ -322,46 +1483,26 @@ async function exportBook(students, options) {
       lines = wrap(content, width, size);
     }
 
-    const lineHeight = Math.min(
-      size * 1.55,
-      height / Math.max(1, lines.length)
-    );
+    const spacing = Math.min(size * 1.55, height / Math.max(1, lines.length));
 
     lines.forEach((value, index) => {
-      text(
-        value,
-        x,
-        y + lineHeight * (index + 0.5),
-        size,
-        false,
-        'right',
-        width
-      );
+      text(value, x, y + spacing * (index + 0.5), size, false, 'right', width);
     });
   }
 
-  function headingBox(x, y, width, height, label) {
+  function box(x, y, width, height, title) {
     ctx.fillStyle = pale;
     ctx.fillRect(x, y, width, height);
     ctx.strokeRect(x, y, width, height);
-
-    text(
-      label,
-      x + width / 2,
-      y + height / 2,
-      27,
-      true,
-      'center'
-    );
+    text(title, x + width / 2, y + height / 2, 27, true, 'center');
   }
 
-  function drawCard(student, top) {
+  function draw(student, top) {
     const left = 80;
     const right = 1520;
-    const height = 1000;
 
     ctx.fillStyle = '#fff';
-    ctx.fillRect(left, top, right - left, height);
+    ctx.fillRect(left, top, right - left, 1000);
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2;
 
@@ -375,89 +1516,34 @@ async function exportBook(students, options) {
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(right, top + height);
-    ctx.lineTo(right - 140, top + height);
-    ctx.lineTo(right, top + height - 100);
+    ctx.moveTo(right, top + 1000);
+    ctx.lineTo(right - 140, top + 1000);
+    ctx.lineTo(right, top + 900);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeRect(left, top, right - left, height);
+    ctx.strokeRect(left, top, right - left, 1000);
 
-    const logoBox = {
-      x: right - 165,
-      y: top + 30,
-      width: 135,
-      height: 135,
-    };
-
-    const scale = Math.min(
-      logoBox.width / logo.naturalWidth,
-      logoBox.height / logo.naturalHeight
-    );
-
+    const scale = Math.min(135 / logo.naturalWidth, 135 / logo.naturalHeight);
     const logoWidth = logo.naturalWidth * scale;
     const logoHeight = logo.naturalHeight * scale;
 
     ctx.drawImage(
       logo,
-      logoBox.x + (logoBox.width - logoWidth) / 2,
-      logoBox.y + (logoBox.height - logoHeight) / 2,
+      right - 165 + (135 - logoWidth) / 2,
+      top + 30 + (135 - logoHeight) / 2,
       logoWidth,
       logoHeight
     );
 
-    text(
-      'ثانوية حنان الأهلية للبنين',
-      800,
-      top + 65,
-      39,
-      true,
-      'center',
-      1000
-    );
-
-    text(
-      monthly
-        ? 'بطاقة الدرجات الشهرية'
-        : 'تقرير متابعة الطالب الأسبوعي',
-      800,
-      top + 122,
-      32,
-      false,
-      'center'
-    );
+    text('ثانوية حنان الأهلية للبنين', 800, top + 65, 39, true, 'center', 1000);
+    text(monthly ? 'بطاقة الدرجات الشهرية' : 'تقرير متابعة الطالب الأسبوعي', 800, top + 122, 32, false, 'center');
 
     line(650, top + 158, 950, top + 158);
 
-    text(
-      `اسم الطالب: ${student.full_name}`,
-      right - 30,
-      top + 208,
-      27,
-      true,
-      'right',
-      630
-    );
-
-    text(
-      `الصف والشعبة: ${student.grade} / ${student.section}`,
-      850,
-      top + 208,
-      24,
-      false,
-      'right',
-      440
-    );
-
-    text(
-      monthly ? printedMonth : `الأسبوع: ${options.week}`,
-      390,
-      top + 208,
-      24,
-      false,
-      'right',
-      285
-    );
+    text(`اسم الطالب: ${student.full_name}`, right - 30, top + 208, 27, true, 'right', 630);
+    text(`الصف والشعبة: ${student.grade} / ${student.section}`, 850, top + 208, 24, false, 'right', 440);
+    text(monthly ? examName : `الأسبوع: ${options.week}`, 390, top + 208, 24, false, 'right', 285);
 
     const tableX = 110;
     const tableRight = monthly ? 925 : 1490;
@@ -468,23 +1554,8 @@ async function exportBook(students, options) {
     ctx.fillStyle = pale;
     ctx.fillRect(tableX, tableTop, tableRight - tableX, rowHeight);
 
-    text(
-      'المادة',
-      (divider + tableRight) / 2,
-      tableTop + 28,
-      28,
-      true,
-      'center'
-    );
-
-    text(
-      monthly ? 'الدرجة' : 'التقييم',
-      (tableX + divider) / 2,
-      tableTop + 28,
-      28,
-      true,
-      'center'
-    );
+    text('المادة', (divider + tableRight) / 2, tableTop + 28, 28, true, 'center');
+    text(monthly ? 'الدرجة' : 'التقييم', (tableX + divider) / 2, tableTop + 28, 28, true, 'center');
 
     subjects.forEach((subject, index) => {
       const y = tableTop + (index + 1) * rowHeight;
@@ -494,31 +1565,16 @@ async function exportBook(students, options) {
         ctx.fillRect(tableX, y, tableRight - tableX, rowHeight);
       }
 
-      text(
-        subject,
-        tableRight - 22,
-        y + 28,
-        27,
-        false,
-        'right',
-        tableRight - divider - 42
-      );
+      text(subject, tableRight - 22, y + 28, 27, false, 'right', tableRight - divider - 42);
 
       const value = monthly
-        ? grades.get(scoreKey(student.id, subject))
+        ? scores.get(scoreKey(student.id, subject))
         : ratings.get(scoreKey(student.id, subject));
 
-      const missing =
-        value === null ||
-        value === undefined ||
-        value === '';
+      const missing = value === null || value === undefined || value === '';
 
       text(
-        missing
-          ? monthly
-            ? 'لم تُدخل الدرجة'
-            : 'غير مقيّم حتى الآن'
-          : String(value),
+        missing ? monthly ? 'لم تُدخل الدرجة' : 'غير مقيّم حتى الآن' : String(value),
         (tableX + divider) / 2,
         y + 28,
         missing ? 20 : monthly ? 31 : 27,
@@ -529,23 +1585,11 @@ async function exportBook(students, options) {
     });
 
     ctx.strokeStyle = accent;
-
-    ctx.strokeRect(
-      tableX,
-      tableTop,
-      tableRight - tableX,
-      rowHeight * 10
-    );
-
+    ctx.strokeRect(tableX, tableTop, tableRight - tableX, rowHeight * 10);
     line(divider, tableTop, divider, tableTop + rowHeight * 10);
 
     for (let row = 1; row < 10; row += 1) {
-      line(
-        tableX,
-        tableTop + row * rowHeight,
-        tableRight,
-        tableTop + row * rowHeight
-      );
+      line(tableX, tableTop + row * rowHeight, tableRight, tableTop + row * rowHeight);
     }
 
     if (monthly) {
@@ -554,73 +1598,25 @@ async function exportBook(students, options) {
       const sideWidth = 525;
       const middle = sideX + sideWidth / 2;
 
-      headingBox(sideX, tableTop, sideWidth, 57, 'السلوك');
-
+      box(sideX, tableTop, sideWidth, 57, 'السلوك');
       ctx.strokeRect(sideX, tableTop + 57, sideWidth, 180);
       line(middle, tableTop + 57, middle, tableTop + 237);
 
-      text(
-        'الموجب',
-        sideX + sideWidth * 0.75,
-        tableTop + 88,
-        25,
-        true,
-        'center'
-      );
+      text('الموجب', sideX + sideWidth * 0.75, tableTop + 88, 25, true, 'center');
+      text('السالب', sideX + sideWidth * 0.25, tableTop + 88, 25, true, 'center');
 
-      text(
-        'السالب',
-        sideX + sideWidth * 0.25,
-        tableTop + 88,
-        25,
-        true,
-        'center'
-      );
-
-      paragraph(
-        observation.positive,
-        sideX + sideWidth - 18,
-        tableTop + 112,
-        sideWidth / 2 - 36,
-        112
-      );
-
-      paragraph(
-        observation.negative,
-        middle - 18,
-        tableTop + 112,
-        sideWidth / 2 - 36,
-        112
-      );
+      paragraph(observation.positive, sideX + sideWidth - 18, tableTop + 112, sideWidth / 2 - 36, 112);
+      paragraph(observation.negative, middle - 18, tableTop + 112, sideWidth / 2 - 36, 112);
 
       const notesTop = tableTop + 260;
-
-      headingBox(sideX, notesTop, sideWidth, 57, 'ملاحظات');
+      box(sideX, notesTop, sideWidth, 57, 'ملاحظات');
       ctx.strokeRect(sideX, notesTop + 57, sideWidth, 253);
 
-      // لا توجد خطوط داخل مربع الملاحظات.
-      paragraph(
-        observation.notes,
-        sideX + sideWidth - 20,
-        notesTop + 70,
-        sideWidth - 40,
-        225,
-        24
-      );
+      paragraph(observation.notes, sideX + sideWidth - 20, notesTop + 70, sideWidth - 40, 225, 24);
 
-      const advisor = advisors.get(
-        classKey(student.grade, student.section)
-      );
+      const advisor = advisors.get(classKey(student.grade, student.section));
 
-      text(
-        `المرشد: ${advisor || 'لم يُحدد'}`,
-        1490,
-        top + 910,
-        26,
-        true,
-        'right',
-        515
-      );
+      text(`المرشد: ${advisor || 'لم يُحدد'}`, 1490, top + 910, 26, true, 'right', 515);
 
       text('ولي الأمر', 1490, top + 965, 26, true);
       line(1010, top + 965, 1355, top + 965);
@@ -629,51 +1625,36 @@ async function exportBook(students, options) {
       line(140, top + 910, 700, top + 910);
     } else {
       text('الملاحظات:', 1490, top + 872, 26);
-
       text('مدير المدرسة', 1490, top + 950, 26, true);
       line(920, top + 950, 1300, top + 950);
-
       text('ولي الأمر', 700, top + 950, 26, true);
       line(140, top + 950, 550, top + 950);
     }
   }
 
-  for (let index = 0; index < orderedStudents.length; index += 2) {
+  for (let index = 0; index < ordered.length; index += 2) {
     if (index) pdf.addPage();
 
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    drawCard(orderedStudents[index], 75);
+    draw(ordered[index], 75);
 
-    if (orderedStudents[index + 1]) {
+    if (ordered[index + 1]) {
       ctx.strokeStyle = '#b8cbd5';
       ctx.setLineDash([10, 12]);
       line(80, 1127, 1520, 1127);
       ctx.setLineDash([]);
-
-      drawCard(orderedStudents[index + 1], 1180);
+      draw(ordered[index + 1], 1180);
     }
 
-    pdf.addImage(
-      canvas.toDataURL('image/jpeg', 0.94),
-      'JPEG',
-      0,
-      0,
-      210,
-      297
-    );
-
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, 210, 297);
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 
-  const safeMonthName = printedMonth
-    .replace(/[\\/:*?"<>|]/g, '-')
-    .trim();
-
   pdf.save(
     monthly
-      ? `بطاقات-${safeMonthName}-${options.month}.pdf`
+      ? `بطاقات-${safeFileName(examName)}-${options.month}.pdf`
       : `hanan-weekly-reports-${options.week}.pdf`
   );
 }
@@ -690,28 +1671,23 @@ function StudentManager({ students, refresh }) {
   const [messageError, setMessageError] = useState(false);
 
   const busy = saving || deletingId !== null;
-
   useUnsavedWarning(Boolean(draft) || busy);
 
   const grades = [...new Set(students.map(row => row.grade))];
 
   const sections = [...new Set(
-    students
-      .filter(row => !grade || row.grade === grade)
+    students.filter(row => !grade || row.grade === grade)
       .map(row => row.section)
   )].sort(alphabetical.compare);
 
-  const visible = students
-    .filter(row =>
-      (!grade || row.grade === grade) &&
-      (!section || row.section === section) &&
-      row.full_name.includes(search.trim())
-    )
-    .sort(compareNames);
+  const visible = students.filter(row =>
+    (!grade || row.grade === grade) &&
+    (!section || row.section === section) &&
+    row.full_name.includes(search.trim())
+  ).sort(compareNames);
 
   function edit(student) {
     if (busy) return;
-
     setMessage('');
     setMessageError(false);
 
@@ -732,7 +1708,6 @@ function StudentManager({ students, refresh }) {
 
   async function save(event) {
     event.preventDefault();
-
     if (busy || !draft) return;
 
     setSaving(true);
@@ -752,7 +1727,7 @@ function StudentManager({ students, refresh }) {
         await refresh();
         setMessage('تم حفظ بيانات الطالب.');
       } catch {
-        setMessage('تم الحفظ، لكن تعذّر تحديث القائمة. أعد تحميل القائمة.');
+        setMessage('تم الحفظ، لكن تعذّر تحديث القائمة.');
         setMessageError(true);
       }
     } catch (error) {
@@ -766,16 +1741,13 @@ function StudentManager({ students, refresh }) {
   async function deleteStudent(student) {
     if (busy || draft) return;
 
-    const confirmed = window.confirm(
+    if (!window.confirm(
       `هل تريد حذف الطالب "${student.full_name}"؟\n\n` +
       `الصف: ${student.grade} — الشعبة: ${student.section}\n\n` +
       'سيتم حذف الطالب وجميع درجاته وتقييماته وملاحظاته نهائياً.'
-    );
-
-    if (!confirmed) return;
+    )) return;
 
     const id = Number(student.id);
-
     setDeletingId(id);
     setMessage('');
     setMessageError(false);
@@ -788,17 +1760,14 @@ function StudentManager({ students, refresh }) {
       });
 
       if (result.deleted !== true) {
-        throw new Error('تعذّر التحقق من نجاح الحذف. أعد تحميل القائمة.');
+        throw new Error('تعذّر التحقق من الحذف. أعد تحميل القائمة.');
       }
 
       try {
         await refresh(id);
         setMessage(`تم حذف الطالب "${student.full_name}".`);
       } catch {
-        setMessage(
-          `تم حذف الطالب "${student.full_name}"، ` +
-          'لكن تعذّر تحديث بقية القائمة. أعد تحميل القائمة.'
-        );
+        setMessage('تم الحذف، لكن تعذّر تحديث بقية القائمة.');
         setMessageError(true);
       }
     } catch (error) {
@@ -833,39 +1802,18 @@ function StudentManager({ students, refresh }) {
         <div>
           <h2>إدارة الطلاب</h2>
           <p className="cp-muted">
-            {number.format(visible.length)}
-            {' من '}
-            {number.format(students.length)}
-            {' طالب · مرتّبة أبجدياً'}
+            {number.format(visible.length)} من {number.format(students.length)} طالب · مرتّبة أبجدياً
           </p>
         </div>
-
         <div className="cp-actions">
-          <button
-            type="button"
-            className="cp-quiet"
-            disabled={busy}
-            onClick={reload}
-          >
-            إعادة تحميل القائمة
-          </button>
-
-          <button
-            type="button"
-            disabled={busy || Boolean(draft)}
-            onClick={() => edit()}
-          >
-            ＋ إضافة طالب
-          </button>
+          <button type="button" className="cp-quiet" disabled={busy} onClick={reload}>إعادة تحميل القائمة</button>
+          <button type="button" disabled={busy || Boolean(draft)} onClick={() => edit()}>＋ إضافة طالب</button>
         </div>
       </div>
 
       {draft && (
         <form className="cp-editor" onSubmit={save}>
-          <h3>
-            {draft.id === null ? 'إضافة طالب' : 'تعديل معلومات الطالب'}
-          </h3>
-
+          <h3>{draft.id === null ? 'إضافة طالب' : 'تعديل معلومات الطالب'}</h3>
           <div className="cp-filters">
             {[
               ['full_name', 'اسم الطالب', 160],
@@ -888,20 +1836,9 @@ function StudentManager({ students, refresh }) {
               </label>
             ))}
           </div>
-
           <div className="cp-actions">
-            <button type="submit" disabled={busy}>
-              {saving ? 'جارٍ الحفظ…' : 'حفظ بيانات الطالب'}
-            </button>
-
-            <button
-              type="button"
-              className="cp-quiet"
-              disabled={busy}
-              onClick={() => setDraft(null)}
-            >
-              إلغاء
-            </button>
+            <button type="submit" disabled={busy}>{saving ? 'جارٍ الحفظ…' : 'حفظ بيانات الطالب'}</button>
+            <button type="button" className="cp-quiet" disabled={busy} onClick={() => setDraft(null)}>إلغاء</button>
           </div>
         </form>
       )}
@@ -909,36 +1846,21 @@ function StudentManager({ students, refresh }) {
       <div className="cp-filters">
         <label>
           البحث بالاسم
-          <input
-            type="search"
-            value={search}
-            disabled={busy}
-            onChange={event => setSearch(event.target.value)}
-          />
+          <input type="search" value={search} disabled={busy} onChange={event => setSearch(event.target.value)} />
         </label>
-
         <label>
           الصف
-          <select
-            value={grade}
-            disabled={busy}
-            onChange={event => {
-              setGrade(event.target.value);
-              setSection('');
-            }}
-          >
+          <select value={grade} disabled={busy} onChange={event => {
+            setGrade(event.target.value);
+            setSection('');
+          }}>
             <option value="">كل الصفوف</option>
             {grades.map(value => <option key={value}>{value}</option>)}
           </select>
         </label>
-
         <label>
           الشعبة
-          <select
-            value={section}
-            disabled={busy}
-            onChange={event => setSection(event.target.value)}
-          >
+          <select value={section} disabled={busy} onChange={event => setSection(event.target.value)}>
             <option value="">كل الشعب</option>
             {sections.map(value => <option key={value}>{value}</option>)}
           </select>
@@ -946,27 +1868,14 @@ function StudentManager({ students, refresh }) {
       </div>
 
       {message && (
-        <p
-          className={messageError ? 'cp-error' : 'cp-message'}
-          role={messageError ? 'alert' : 'status'}
-        >
-          {message}
-        </p>
+        <p className={messageError ? 'cp-error' : 'cp-message'} role={messageError ? 'alert' : 'status'}>{message}</p>
       )}
 
       <div className="cp-table">
         <table>
           <thead>
-            <tr>
-              <th scope="col">ت</th>
-              <th scope="col">اسم الطالب</th>
-              <th scope="col">الصف</th>
-              <th scope="col">الشعبة</th>
-              <th scope="col">الحالة</th>
-              <th scope="col">الإجراءات</th>
-            </tr>
+            <tr><th>ت</th><th>اسم الطالب</th><th>الصف</th><th>الشعبة</th><th>الحالة</th><th>الإجراءات</th></tr>
           </thead>
-
           <tbody>
             {visible.map((student, index) => (
               <tr key={student.id}>
@@ -975,29 +1884,11 @@ function StudentManager({ students, refresh }) {
                 <td>{student.grade}</td>
                 <td>{student.section}</td>
                 <td>{student.enrollment_status || '—'}</td>
-
                 <td>
                   <div className="cp-row-actions">
-                    <button
-                      type="button"
-                      className="cp-quiet"
-                      disabled={busy || Boolean(draft)}
-                      aria-label={`تعديل ${student.full_name}`}
-                      onClick={() => edit(student)}
-                    >
-                      تعديل
-                    </button>
-
-                    <button
-                      type="button"
-                      className="cp-danger"
-                      disabled={busy || Boolean(draft)}
-                      aria-label={`حذف ${student.full_name}`}
-                      onClick={() => deleteStudent(student)}
-                    >
-                      {deletingId === Number(student.id)
-                        ? 'جارٍ الحذف…'
-                        : 'حذف'}
+                    <button type="button" className="cp-quiet" disabled={busy || Boolean(draft)} onClick={() => edit(student)}>تعديل</button>
+                    <button type="button" className="cp-danger" disabled={busy || Boolean(draft)} onClick={() => deleteStudent(student)}>
+                      {deletingId === Number(student.id) ? 'جارٍ الحذف…' : 'حذف'}
                     </button>
                   </div>
                 </td>
@@ -1007,9 +1898,7 @@ function StudentManager({ students, refresh }) {
         </table>
       </div>
 
-      {!visible.length && (
-        <p className="cp-muted">لا يوجد طلاب مطابقون للبحث.</p>
-      )}
+      {!visible.length && <p className="cp-muted">لا يوجد طلاب مطابقون.</p>}
     </section>
   );
 }
@@ -1020,12 +1909,11 @@ function AdvisorManager({ students, advisors, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
 
-  const changedCount = Object.keys(changes).length;
-  useUnsavedWarning(changedCount > 0 || saving);
+  const dirty = Object.keys(changes).length;
+  useUnsavedWarning(dirty > 0 || saving);
 
   const saved = new Map(advisors.map(row => [
-    classKey(row.grade, row.section),
-    row.advisor_name,
+    classKey(row.grade, row.section), row.advisor_name,
   ]));
 
   const classes = new Map();
@@ -1049,17 +1937,15 @@ function AdvisorManager({ students, advisors, onSaved }) {
 
     setChanges(previous => {
       const next = { ...previous };
-
       if (value === (saved.get(key) || '')) delete next[key];
       else next[key] = value;
-
       return next;
     });
   }
 
   async function save(event) {
     event.preventDefault();
-    if (!changedCount || saving) return;
+    if (!dirty || saving) return;
 
     setSaving(true);
     setMessage('');
@@ -1078,7 +1964,7 @@ function AdvisorManager({ students, advisors, onSaved }) {
 
       onSaved(result.rows);
       setChanges({});
-      setMessage(`تم حفظ أسماء المرشدين لـ ${result.saved} صف وشعبة.`);
+      setMessage('تم حفظ أسماء المرشدين.');
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -1088,34 +1974,17 @@ function AdvisorManager({ students, advisors, onSaved }) {
 
   return (
     <section className="cp-card">
-      <div className="cp-toolbar">
-        <div>
-          <span className="cp-badge">إعدادات البطاقات</span>
-          <h2>مرشدو الصفوف</h2>
-          <p className="cp-muted">
-            الاسم المحفوظ يظهر في بطاقة كل طالب حسب صفه وشعبته.
-          </p>
-        </div>
-      </div>
+      <span className="cp-badge">إعدادات البطاقات</span>
+      <h2>مرشدو الصفوف</h2>
+      <p className="cp-muted">الاسم المحفوظ يظهر حسب صف الطالب وشعبته.</p>
 
       <form onSubmit={save}>
         <div className="cp-table cp-advisors-table">
           <table>
-            <thead>
-              <tr>
-                <th scope="col">الصف</th>
-                <th scope="col">الشعبة</th>
-                <th scope="col">الطلاب</th>
-                <th scope="col">اسم المرشد</th>
-              </tr>
-            </thead>
-
+            <thead><tr><th>الصف</th><th>الشعبة</th><th>الطلاب</th><th>اسم المرشد</th></tr></thead>
             <tbody>
               {[...classes.entries()].map(([key, group]) => (
-                <tr
-                  key={key}
-                  className={Object.hasOwn(changes, key) ? 'cp-pending' : ''}
-                >
+                <tr key={key} className={Object.hasOwn(changes, key) ? 'cp-pending' : ''}>
                   <th scope="row">{group.grade}</th>
                   <td>{group.section}</td>
                   <td>{number.format(group.count)}</td>
@@ -1136,17 +2005,8 @@ function AdvisorManager({ students, advisors, onSaved }) {
         </div>
 
         <div className="cp-save">
-          <p role="status">
-            {message || (
-              changedCount
-                ? `${changedCount} تغييرات غير محفوظة`
-                : 'يمكن تعديل الأسماء في أي وقت.'
-            )}
-          </p>
-
-          <button type="submit" disabled={saving || !changedCount}>
-            {saving ? 'جارٍ الحفظ…' : 'حفظ أسماء المرشدين'}
-          </button>
+          <p role="status">{message || (dirty ? `${dirty} تغييرات غير محفوظة` : 'يمكن تعديل الأسماء في أي وقت.')}</p>
+          <button type="submit" disabled={saving || !dirty}>{saving ? 'جارٍ الحفظ…' : 'حفظ أسماء المرشدين'}</button>
         </div>
       </form>
     </section>
@@ -1176,13 +2036,11 @@ function WeeklyReports({ students }) {
     readList(
       `/api/ratings?${new URLSearchParams({ week: query.week })}`,
       controller.signal
-    )
-      .then(rows => {
-        if (!controller.signal.aborted) setRatings(rows);
-      })
-      .catch(cause => {
-        if (!controller.signal.aborted) setError(cause.message);
-      });
+    ).then(rows => {
+      if (!controller.signal.aborted) setRatings(rows);
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause.message);
+    });
 
     return () => controller.abort();
   }, [query]);
@@ -1193,7 +2051,6 @@ function WeeklyReports({ students }) {
     if (!row.rating || !subjects.includes(row.subject)) continue;
 
     const id = String(row.student_id);
-
     if (!byStudent.has(id)) byStudent.set(id, new Set());
     byStudent.get(id).add(row.subject);
   }
@@ -1253,64 +2110,34 @@ function WeeklyReports({ students }) {
     <section className="cp-card">
       <h2>الإنجاز والتقارير الأسبوعية</h2>
 
-      <form
-        className="cp-inline"
-        onSubmit={event => {
-          event.preventDefault();
-          if (!date || exporting) return;
-
-          setRatings(null);
-          setError('');
-          setMessage('');
-          setQuery({ week: date });
-        }}
-      >
+      <form className="cp-inline" onSubmit={event => {
+        event.preventDefault();
+        if (!date || exporting) return;
+        setRatings(null);
+        setError('');
+        setMessage('');
+        setQuery({ week: date });
+      }}>
         <label>
           الأسبوع المنتهي في
-          <input
-            type="date"
-            dir="ltr"
-            required
-            disabled={exporting}
-            value={date}
-            onChange={event => setDate(event.target.value)}
-          />
+          <input type="date" dir="ltr" required disabled={exporting} value={date} onChange={event => setDate(event.target.value)} />
         </label>
-
-        <button type="submit" disabled={!date || exporting}>
-          عرض الإنجاز
-        </button>
+        <button type="submit" disabled={!date || exporting}>عرض الإنجاز</button>
       </form>
 
       {error && <p className="cp-error" role="alert">{error}</p>}
-
-      {query && ratings === null && !error && (
-        <p role="status">جارٍ التحميل…</p>
-      )}
+      {query && ratings === null && !error && <p role="status">جارٍ التحميل…</p>}
 
       {ratings !== null && (
         <>
           <div className="cp-metrics">
-            <div>
-              <span>الطلاب</span>
-              <strong>{students.length}</strong>
-            </div>
-            <div>
-              <span>التقييمات</span>
-              <strong>{done} / {students.length * subjects.length}</strong>
-            </div>
-            <div>
-              <span>الإنجاز</span>
-              <strong>{percent(done, students.length * subjects.length)}</strong>
-            </div>
+            <div><span>الطلاب</span><strong>{students.length}</strong></div>
+            <div><span>التقييمات</span><strong>{done} / {students.length * subjects.length}</strong></div>
+            <div><span>الإنجاز</span><strong>{percent(done, students.length * subjects.length)}</strong></div>
           </div>
 
           <div className="cp-actions">
-            <button
-              type="button"
-              disabled={exporting || !students.length}
-              onClick={download}
-            >
+            <button type="button" disabled={exporting || !students.length} onClick={download}>
               {exporting ? 'جارٍ تجهيز PDF…' : 'تنزيل كتاب التقييمات PDF'}
             </button>
             <span role="status">{message}</span>
@@ -1318,24 +2145,13 @@ function WeeklyReports({ students }) {
 
           {[...groups.entries()].map(([key, group]) => (
             <details className="cp-group" key={key}>
-              <summary>
-                {group.grade} · الشعبة {group.section} · {group.count} طالب
-              </summary>
-
+              <summary>{group.grade} · الشعبة {group.section} · {group.count} طالب</summary>
               <div className="cp-table">
                 <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">المادة</th>
-                      <th scope="col">المحفوظ</th>
-                      <th scope="col">الإنجاز</th>
-                    </tr>
-                  </thead>
-
+                  <thead><tr><th>المادة</th><th>المحفوظ</th><th>الإنجاز</th></tr></thead>
                   <tbody>
                     {subjects.map(subject => {
                       const count = group.counts.get(subject) || 0;
-
                       return (
                         <tr key={subject}>
                           <th scope="row">{subject}</th>
@@ -1355,7 +2171,7 @@ function WeeklyReports({ students }) {
   );
 }
 
-/* الدرجات الشهرية والسلوك والكروت */
+/* الدرجات الشهرية والكروت والإحصائيات والبلاغ */
 function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
   const [month, setMonth] = useState('');
   const [query, setQuery] = useState(null);
@@ -1366,11 +2182,12 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
   const [search, setSearch] = useState('');
   const [changes, setChanges] = useState({});
   const [saving, setSaving] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState('');
   const [message, setMessage] = useState('');
+  const [noticeDraft, setNoticeDraft] = useState(null);
 
   const dirty = Object.keys(changes).length;
-  const busy = saving || exporting;
+  const busy = saving || Boolean(exporting);
 
   useUnsavedWarning(dirty > 0 || saving);
 
@@ -1381,14 +2198,11 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
   }, []);
 
   useEffect(() => {
-    const existingIds = new Set(
-      students.map(student => String(student.id))
-    );
+    const existing = new Set(students.map(student => String(student.id)));
 
     setChanges(previous => {
       const entries = Object.entries(previous);
-      const remaining = entries.filter(([id]) => existingIds.has(id));
-
+      const remaining = entries.filter(([id]) => existing.has(id));
       return remaining.length === entries.length
         ? previous
         : Object.fromEntries(remaining);
@@ -1404,15 +2218,13 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
     Promise.all([
       readList(`/api/grades?${params}`, controller.signal),
       readList(`/api/students/monthly?${params}`, controller.signal),
-    ])
-      .then(([grades, notes]) => {
-        if (!controller.signal.aborted) {
-          setData({ month: query.month, grades, notes });
-        }
-      })
-      .catch(cause => {
-        if (!controller.signal.aborted) setError(cause.message);
-      });
+    ]).then(([grades, notes]) => {
+      if (!controller.signal.aborted) {
+        setData({ month: query.month, grades, notes });
+      }
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause.message);
+    });
 
     return () => controller.abort();
   }, [query]);
@@ -1420,45 +2232,35 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
   const grades = [...new Set(students.map(row => row.grade))];
 
   const sections = [...new Set(
-    students
-      .filter(row => !grade || row.grade === grade)
+    students.filter(row => !grade || row.grade === grade)
       .map(row => row.section)
   )].sort(alphabetical.compare);
 
-  const visible = sortRoster(
-    students.filter(row =>
+  function filterStudents(rows, includeSearch = true) {
+    return sortRoster(rows.filter(row =>
       (!grade || row.grade === grade) &&
       (!section || row.section === section) &&
-      row.full_name.includes(search.trim())
-    )
-  );
+      (!includeSearch || row.full_name.includes(search.trim()))
+    ));
+  }
+
+  const visible = filterStudents(students);
 
   const scores = new Map((data?.grades || []).map(row => [
-    scoreKey(row.student_id, row.subject),
-    row.score,
+    scoreKey(row.student_id, row.subject), row.score,
   ]));
 
   const notes = new Map((data?.notes || []).map(row => [
-    String(row.student_id),
-    row,
+    String(row.student_id), row,
   ]));
 
   const advisorMap = new Map((advisors || []).map(row => [
-    classKey(row.grade, row.section),
-    row.advisor_name,
+    classKey(row.grade, row.section), row.advisor_name,
   ]));
 
-  let completed = 0;
-
-  for (const student of visible) {
-    for (const subject of subjects) {
-      const value = scores.get(scoreKey(student.id, subject));
-
-      if (value !== null && value !== undefined) {
-        completed += 1;
-      }
-    }
-  }
+  const completed = data
+    ? validGradeEntries(visible, data.grades).length
+    : 0;
 
   function edit(id, field, value) {
     setMessage('');
@@ -1476,15 +2278,10 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
 
       const next = { ...previous };
 
-      if (
-        ['positive', 'negative', 'notes'].every(
-          name => draft[name] === (saved[name] || '')
-        )
-      ) {
-        delete next[id];
-      } else {
-        next[id] = draft;
-      }
+      if (['positive', 'negative', 'notes'].every(
+        name => draft[name] === (saved[name] || '')
+      )) delete next[id];
+      else next[id] = draft;
 
       return next;
     });
@@ -1492,17 +2289,8 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
 
   function loadMonth(event) {
     event.preventDefault();
-
     if (!month || busy) return;
-
-    if (
-      dirty &&
-      !window.confirm(
-        'عندك سلوك أو ملاحظات غير محفوظة. تريد تغيير الشهر؟'
-      )
-    ) {
-      return;
-    }
+    if (dirty && !window.confirm('عندك تغييرات غير محفوظة. تريد تغيير الشهر؟')) return;
 
     setChanges({});
     setData(null);
@@ -1518,16 +2306,11 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
     setMessage('');
 
     try {
-      const existingIds = new Set(
-        students.map(student => String(student.id))
-      );
+      const existing = new Set(students.map(student => String(student.id)));
 
       const entries = Object.entries(changes)
-        .filter(([id]) => existingIds.has(id))
-        .map(([id, values]) => ({
-          id: Number(id),
-          ...values,
-        }));
+        .filter(([id]) => existing.has(id))
+        .map(([id, values]) => ({ id: Number(id), ...values }));
 
       if (!entries.length) {
         setChanges({});
@@ -1538,19 +2321,12 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
       const result = await request('/api/students/monthly', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          month: data.month,
-          entries,
-        }),
+        body: JSON.stringify({ month: data.month, entries }),
       });
 
       setData(previous => ({
         ...previous,
-        notes: mergeRows(
-          previous.notes,
-          result.rows,
-          row => String(row.student_id)
-        ),
+        notes: mergeRows(previous.notes, result.rows, row => String(row.student_id)),
       }));
 
       setChanges({});
@@ -1562,21 +2338,70 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
     }
   }
 
-  async function download() {
-    if (!data || !visible.length || busy || dirty) return;
+  async function download(kind) {
+    if (!data || busy || dirty) return;
+    if (kind !== 'notice' && !visible.length) return;
 
-    setExporting(true);
-    setMessage('جارٍ تحميل آخر البيانات وتجهيز البطاقات…');
+    setExporting(kind);
+    setMessage('جارٍ تحميل آخر البيانات…');
 
     try {
       const params = new URLSearchParams({ month: data.month });
 
-      const [freshGrades, freshNotes, freshAdvisors] = await Promise.all([
+      if (kind === 'notice') {
+        const [freshGrades, freshRoster] = await Promise.all([
+          readList(`/api/grades?${params}`),
+          readList('/api/roster'),
+        ]);
+
+        // البحث بالاسم لا يغير العدد الكلي لطلاب الشعبة.
+        const selected = filterStudents(freshRoster, false);
+        const rows = buildMissingRows(selected, freshGrades);
+
+        setData(previous => ({ ...previous, grades: freshGrades }));
+
+        if (!rows.length) {
+          throw new Error('درجات الصفوف والشعب المحددة مكتملة، ولا توجد حالات للبلاغ.');
+        }
+
+        setNoticeDraft({
+          rows,
+          month: data.month,
+        });
+
+        setMessage('اختر السطور التي تريد إظهارها من نافذة تنظيم البلاغ.');
+        return;
+      }
+
+      if (kind === 'statistics') {
+        const [freshGrades, freshRoster] = await Promise.all([
+          readList(`/api/grades?${params}`),
+          readList('/api/roster'),
+        ]);
+
+        const selected = filterStudents(freshRoster);
+
+        setData(previous => ({ ...previous, grades: freshGrades }));
+
+        await exportExamStatistics(selected, freshGrades, {
+          month: data.month,
+          grade,
+          section,
+          search: search.trim(),
+        });
+
+        setMessage('تم تنزيل تقرير إحصائيات الامتحان.');
+        return;
+      }
+
+      const [freshGrades, freshNotes, freshAdvisors, freshRoster] = await Promise.all([
         readList(`/api/grades?${params}`),
         readList(`/api/students/monthly?${params}`),
         readList('/api/students/advisors'),
+        readList('/api/roster'),
       ]);
 
+      const selected = filterStudents(freshRoster);
       onAdvisorsLoaded(freshAdvisors);
 
       setData(previous => ({
@@ -1585,7 +2410,7 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
         notes: freshNotes,
       }));
 
-      await exportBook(visible, {
+      await exportBook(selected, {
         kind: 'monthly',
         month: data.month,
         grades: freshGrades,
@@ -1594,26 +2419,22 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
       });
 
       setMessage(
-        `تم تجهيز ${visible.length} بطاقة في ${Math.ceil(visible.length / 2)} صفحة.`
+        `تم تجهيز ${selected.length} بطاقة في ${Math.ceil(selected.length / 2)} صفحة.`
       );
     } catch (cause) {
       setMessage(cause.message);
     } finally {
-      setExporting(false);
+      setExporting('');
     }
   }
 
   return (
     <section className="cp-card cp-monthly">
-      <div className="cp-toolbar">
-        <div>
-          <span className="cp-badge">بطاقات الطلاب</span>
-          <h2>الدرجات والبطاقات الشهرية</h2>
-          <p className="cp-muted">
-            يظهر اسم المرشد حسب صف الطالب وشعبته، وتكتب اسم الشهر عند التنزيل.
-          </p>
-        </div>
-      </div>
+      <span className="cp-badge">الدرجات والتقارير</span>
+      <h2>الدرجات والبطاقات والإحصائيات</h2>
+      <p className="cp-muted">
+        اختر شهر البيانات والصف والشعبة، ثم نزّل الكروت أو الإحصائيات أو جهّز البلاغ.
+      </p>
 
       <form className="cp-inline" onSubmit={loadMonth}>
         <label>
@@ -1629,53 +2450,32 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
             onChange={event => setMonth(event.target.value)}
           />
         </label>
-
-        <button type="submit" disabled={busy || !month}>
-          عرض الدرجات
-        </button>
+        <button type="submit" disabled={busy || !month}>عرض الدرجات</button>
       </form>
 
       {error && <p className="cp-error" role="alert">{error}</p>}
-
-      {query && !data && !error && (
-        <p role="status">جارٍ تحميل الدرجات…</p>
-      )}
+      {query && !data && !error && <p role="status">جارٍ تحميل الدرجات…</p>}
 
       {data && (
         <>
           <div className="cp-filters">
             <label>
               البحث بالاسم
-              <input
-                type="search"
-                disabled={busy}
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-              />
+              <input type="search" disabled={busy} value={search} onChange={event => setSearch(event.target.value)} />
             </label>
-
             <label>
               الصف
-              <select
-                disabled={busy}
-                value={grade}
-                onChange={event => {
-                  setGrade(event.target.value);
-                  setSection('');
-                }}
-              >
+              <select disabled={busy} value={grade} onChange={event => {
+                setGrade(event.target.value);
+                setSection('');
+              }}>
                 <option value="">كل الصفوف</option>
                 {grades.map(value => <option key={value}>{value}</option>)}
               </select>
             </label>
-
             <label>
               الشعبة
-              <select
-                disabled={busy}
-                value={section}
-                onChange={event => setSection(event.target.value)}
-              >
+              <select disabled={busy} value={section} onChange={event => setSection(event.target.value)}>
                 <option value="">كل الشعب</option>
                 {sections.map(value => <option key={value}>{value}</option>)}
               </select>
@@ -1683,71 +2483,69 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
           </div>
 
           <div className="cp-metrics">
-            <div>
-              <span>شهر البيانات</span>
-              <strong>{monthLabel(data.month)}</strong>
-            </div>
-            <div>
-              <span>الطلاب الظاهرون</span>
-              <strong>{visible.length}</strong>
-            </div>
-            <div>
-              <span>الدرجات المحفوظة</span>
-              <strong>{completed} / {visible.length * subjects.length}</strong>
-            </div>
+            <div><span>شهر البيانات</span><strong>{monthLabel(data.month)}</strong></div>
+            <div><span>الطلاب الظاهرون</span><strong>{visible.length}</strong></div>
+            <div><span>الدرجات المدخلة</span><strong>{completed} / {visible.length * subjects.length}</strong></div>
           </div>
 
-          <div className="cp-actions">
-            <button
-              type="button"
-              disabled={busy || Boolean(dirty) || !visible.length}
-              onClick={download}
-            >
-              {exporting ? 'جارٍ تجهيز البطاقات…' : 'تنزيل بطاقات الدرجات PDF'}
-            </button>
+          <div className="cp-download-panel">
+            <div>
+              <h3>تنزيل الملفات وتنظيم البلاغ</h3>
+              <p className="cp-muted">البلاغ قابل للتعديل قبل تنزيل الصورة.</p>
+            </div>
 
-            <span className="cp-muted">
-              التنزيل يشمل الطلاب الظاهرين حتى إذا درجاتهم غير مكتملة.
-            </span>
+            <div className="cp-actions">
+              <button type="button" disabled={busy || Boolean(dirty) || !visible.length} onClick={() => download('cards')}>
+                {exporting === 'cards' ? 'جارٍ تجهيز الكروت…' : 'تنزيل بطاقات الدرجات PDF'}
+              </button>
+
+              <button
+                type="button"
+                className="cp-statistics-button"
+                disabled={busy || Boolean(dirty) || !visible.length}
+                onClick={() => download('statistics')}
+              >
+                {exporting === 'statistics' ? 'جارٍ تجهيز الإحصائيات…' : 'تنزيل إحصائيات الامتحان PDF'}
+              </button>
+
+              <button
+                type="button"
+                className="cp-notice-button"
+                disabled={busy || Boolean(dirty) || !students.length}
+                onClick={() => download('notice')}
+              >
+                {exporting === 'notice' ? 'جارٍ تجهيز القائمة…' : 'تنظيم بلاغ الدرجات الناقصة'}
+              </button>
+            </div>
+
+            <p className="cp-statistics-help">
+              الإحصائيات والكروت تتبع البحث الحالي. البلاغ يعتمد على كامل طلاب الصف والشعبة دون البحث بالاسم.
+            </p>
           </div>
 
           <div className="cp-table cp-monthly-table">
             <table>
               <thead>
                 <tr>
-                  <th scope="col">اسم الطالب</th>
-                  <th scope="col">المرشد</th>
-
-                  {subjects.map(subject => (
-                    <th scope="col" key={subject}>{subject}</th>
-                  ))}
-
-                  <th scope="col">السلوك الموجب</th>
-                  <th scope="col">السلوك السالب</th>
-                  <th scope="col">ملاحظات</th>
+                  <th>اسم الطالب</th><th>المرشد</th>
+                  {subjects.map(subject => <th key={subject}>{subject}</th>)}
+                  <th>السلوك الموجب</th><th>السلوك السالب</th><th>ملاحظات</th>
                 </tr>
               </thead>
-
               <tbody>
                 {visible.map(student => {
                   const id = String(student.id);
-                  const observation =
-                    changes[id] || notes.get(id) || emptyNotes;
+                  const observation = changes[id] || notes.get(id) || emptyNotes;
 
                   return (
-                    <tr
-                      key={id}
-                      className={Object.hasOwn(changes, id) ? 'cp-pending' : ''}
-                    >
+                    <tr key={id} className={Object.hasOwn(changes, id) ? 'cp-pending' : ''}>
                       <th scope="row">
                         {student.full_name}
                         <small>{student.grade} · {student.section}</small>
                       </th>
 
                       <td className="cp-advisor-name">
-                        {advisorMap.get(
-                          classKey(student.grade, student.section)
-                        ) || 'لم يُحدد'}
+                        {advisorMap.get(classKey(student.grade, student.section)) || 'لم يُحدد'}
                       </td>
 
                       {subjects.map(subject => (
@@ -1764,15 +2562,11 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
                             disabled={busy}
                             value={observation[field] || ''}
                             aria-label={`${
-                              field === 'positive'
-                                ? 'السلوك الموجب'
-                                : field === 'negative'
-                                  ? 'السلوك السالب'
+                              field === 'positive' ? 'السلوك الموجب'
+                                : field === 'negative' ? 'السلوك السالب'
                                   : 'ملاحظات'
                             } للطالب ${student.full_name}`}
-                            onChange={event =>
-                              edit(id, field, event.target.value)
-                            }
+                            onChange={event => edit(id, field, event.target.value)}
                           />
                         </td>
                       ))}
@@ -1783,34 +2577,32 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
             </table>
           </div>
 
-          {!visible.length && (
-            <p className="cp-muted">لا يوجد طلاب مطابقون.</p>
-          )}
+          {!visible.length && <p className="cp-muted">لا يوجد طلاب مطابقون.</p>}
 
           <div className="cp-save">
             <p role="status">
-              {message || (
-                dirty
-                  ? `${dirty} طالب لديهم تغييرات غير محفوظة`
-                  : 'احفظ السلوك والملاحظات قبل تنزيل الكروت.'
-              )}
+              {message || (dirty
+                ? `${dirty} طالب لديهم تغييرات غير محفوظة`
+                : 'احفظ السلوك والملاحظات قبل تنزيل الملفات.')}
             </p>
-
-            <button
-              type="button"
-              disabled={busy || !dirty}
-              onClick={save}
-            >
+            <button type="button" disabled={busy || !dirty} onClick={save}>
               {saving ? 'جارٍ الحفظ…' : 'حفظ السلوك والملاحظات'}
             </button>
           </div>
         </>
       )}
+
+      {noticeDraft && (
+        <NoticeEditor
+          draft={noticeDraft}
+          onClose={() => setNoticeDraft(null)}
+        />
+      )}
     </section>
   );
 }
 
-/* الشاشة الرئيسية لقسم الحاسبات */
+/* الشاشة الرئيسية */
 export default function ComputerPage() {
   const [tab, setTab] = useState('students');
 
@@ -1863,25 +2655,18 @@ export default function ComputerPage() {
     if (Number.isSafeInteger(deletedId)) {
       setStudents(previous =>
         previous
-          ? previous.filter(
-              student => String(student.id) !== String(deletedId)
-            )
+          ? previous.filter(student => String(student.id) !== String(deletedId))
           : previous
       );
     }
 
     const rows = await readList('/api/roster');
-
     setStudents(rows);
     setRosterError('');
   }
 
   function open(value) {
-    setOpened(previous => ({
-      ...previous,
-      [value]: true,
-    }));
-
+    setOpened(previous => ({ ...previous, [value]: true }));
     setTab(value);
   }
 
@@ -1904,31 +2689,23 @@ export default function ComputerPage() {
       <div className="cp-shell">
         <header className="cp-header">
           <div className="cp-brand">
-            <img
-              src="/hanan-logo-new.png"
-              alt=""
-              width={54}
-              height={46}
-            />
+            <img src="/hanan-logo-new.png" alt="" width={54} height={46} />
             <strong>ثانوية حنان الأهلية للبنين</strong>
           </div>
-
-          <Link href="/" className="cp-back">
-            العودة إلى حنان ←
-          </Link>
+          <Link href="/" className="cp-back">العودة إلى حنان ←</Link>
         </header>
 
         <div className="cp-intro">
           <span className="cp-badge">إدارة المنصة</span>
           <h1>قسم الحاسبات</h1>
-          <p>إدارة الطلاب والتقييمات والبطاقات ومرشدي الصفوف.</p>
+          <p>إدارة الطلاب والتقييمات والبطاقات والإحصائيات والبلاغات.</p>
         </div>
 
         <nav className="cp-nav" aria-label="أقسام الحاسبات">
           {[
             ['students', 'إدارة الطلاب'],
             ['reports', 'الإنجاز والتقارير'],
-            ['monthly', 'الدرجات والبطاقات'],
+            ['monthly', 'الدرجات والإحصائيات'],
             ['advisors', 'مرشدو الصفوف'],
           ].map(([value, label]) => (
             <button
@@ -1946,34 +2723,22 @@ export default function ComputerPage() {
         {rosterError && (
           <div className="cp-notice" role="alert">
             <span>{rosterError}</span>
-
-            <button
-              type="button"
-              className="cp-quiet"
-              onClick={() => setRosterRetry(value => value + 1)}
-            >
+            <button type="button" className="cp-quiet" onClick={() => setRosterRetry(value => value + 1)}>
               إعادة تحميل الطلاب
             </button>
           </div>
         )}
 
-        {!students && !rosterError && (
-          <p role="status">جارٍ تحميل الطلاب…</p>
-        )}
+        {!students && !rosterError && <p role="status">جارٍ تحميل الطلاب…</p>}
 
         {students && (
           <>
             <div hidden={tab !== 'students'}>
-              <StudentManager
-                students={students}
-                refresh={refreshStudents}
-              />
+              <StudentManager students={students} refresh={refreshStudents} />
             </div>
 
             <div hidden={tab !== 'reports'}>
-              {opened.reports && (
-                <WeeklyReports students={students} />
-              )}
+              {opened.reports && <WeeklyReports students={students} />}
             </div>
 
             <div hidden={tab !== 'monthly'}>
@@ -1993,27 +2758,16 @@ export default function ComputerPage() {
               {advisorError && (
                 <div className="cp-notice" role="alert">
                   <span>{advisorError}</span>
-
-                  <button
-                    type="button"
-                    className="cp-quiet"
-                    onClick={() => setAdvisorRetry(value => value + 1)}
-                  >
+                  <button type="button" className="cp-quiet" onClick={() => setAdvisorRetry(value => value + 1)}>
                     إعادة تحميل المرشدين
                   </button>
                 </div>
               )}
 
-              {advisors === null && !advisorError && (
-                <p role="status">جارٍ تحميل أسماء المرشدين…</p>
-              )}
+              {advisors === null && !advisorError && <p role="status">جارٍ تحميل أسماء المرشدين…</p>}
 
               {opened.advisors && advisors !== null && (
-                <AdvisorManager
-                  students={students}
-                  advisors={advisors}
-                  onSaved={advisorsSaved}
-                />
+                <AdvisorManager students={students} advisors={advisors} onSaved={advisorsSaved} />
               )}
             </div>
           </>
@@ -2035,13 +2789,8 @@ export default function ComputerPage() {
         }
 
         .computer-page,
-        .computer-page * {
-          box-sizing: border-box;
-        }
-
-        .computer-page [hidden] {
-          display: none !important;
-        }
+        .computer-page * { box-sizing: border-box; }
+        .computer-page [hidden] { display: none !important; }
 
         .computer-page .cp-shell {
           width: min(100%, 1440px);
@@ -2054,7 +2803,9 @@ export default function ComputerPage() {
         .computer-page .cp-toolbar,
         .computer-page .cp-actions,
         .computer-page .cp-save,
-        .computer-page .cp-row-actions {
+        .computer-page .cp-row-actions,
+        .computer-page .cp-dialog-header,
+        .computer-page .cp-dialog-footer {
           display: flex;
           flex-wrap: wrap;
           align-items: center;
@@ -2063,18 +2814,14 @@ export default function ComputerPage() {
 
         .computer-page .cp-header,
         .computer-page .cp-toolbar,
-        .computer-page .cp-save {
+        .computer-page .cp-save,
+        .computer-page .cp-dialog-header,
+        .computer-page .cp-dialog-footer {
           justify-content: space-between;
         }
 
-        .computer-page .cp-row-actions {
-          flex-wrap: nowrap;
-          gap: 8px;
-        }
-
-        .computer-page .cp-row-actions button {
-          white-space: nowrap;
-        }
+        .computer-page .cp-row-actions { flex-wrap: nowrap; gap: 8px; }
+        .computer-page .cp-row-actions button { white-space: nowrap; }
 
         .computer-page .cp-header {
           padding-bottom: 16px;
@@ -2110,21 +2857,10 @@ export default function ComputerPage() {
           line-height: 1.35;
         }
 
-        .computer-page h2 {
-          margin: 0;
-          font-size: clamp(21px, 2.4vw, 28px);
-        }
-
-        .computer-page h3 {
-          margin: 0;
-          font-size: 19px;
-        }
-
+        .computer-page h2 { margin: 0; font-size: clamp(21px, 2.4vw, 28px); }
+        .computer-page h3 { margin: 0; font-size: 19px; }
         .computer-page .cp-intro p,
-        .computer-page .cp-muted {
-          margin: 4px 0 0;
-          color: #607369;
-        }
+        .computer-page .cp-muted { margin: 4px 0 0; color: #607369; }
 
         .computer-page .cp-badge {
           display: inline-flex;
@@ -2169,10 +2905,7 @@ export default function ComputerPage() {
           color: #a43129;
         }
 
-        .computer-page button.cp-danger:not(:disabled):hover {
-          border-color: #d99a94;
-          background: #ffe7e4;
-        }
+        .computer-page button.cp-danger:not(:disabled):hover { background: #ffe7e4; }
 
         .computer-page .cp-nav button[aria-pressed='true'] {
           border-color: var(--cp-green);
@@ -2180,10 +2913,7 @@ export default function ComputerPage() {
           color: #fff;
         }
 
-        .computer-page button:disabled {
-          opacity: .5;
-          cursor: default;
-        }
+        .computer-page button:disabled { opacity: .5; cursor: default; }
 
         .computer-page .cp-card {
           min-width: 0;
@@ -2217,11 +2947,8 @@ export default function ComputerPage() {
           font-size: 15px;
         }
 
-        .computer-page textarea {
-          min-width: 190px;
-          min-height: 95px;
-          resize: vertical;
-        }
+        .computer-page textarea { min-height: 95px; resize: vertical; }
+        .computer-page .cp-monthly-table textarea { min-width: 190px; }
 
         .computer-page .cp-filters {
           display: grid;
@@ -2276,21 +3003,10 @@ export default function ComputerPage() {
           color: #355547;
         }
 
-        .computer-page thead th {
-          font-size: 13px;
-        }
-
-        .computer-page tbody th {
-          font-weight: 500;
-        }
-
-        .computer-page tbody tr:nth-child(even) {
-          background: #fafcfb;
-        }
-
-        .computer-page tbody tr.cp-pending {
-          background: #fff7eb;
-        }
+        .computer-page thead th { font-size: 13px; }
+        .computer-page tbody th { font-weight: 500; }
+        .computer-page tbody tr:nth-child(even) { background: #fafcfb; }
+        .computer-page tbody tr.cp-pending { background: #fff7eb; }
 
         .computer-page .cp-table small {
           display: block;
@@ -2299,10 +3015,7 @@ export default function ComputerPage() {
           font-size: 12px;
         }
 
-        .computer-page .cp-advisors-table td:last-child {
-          width: 43%;
-          min-width: 240px;
-        }
+        .computer-page .cp-advisors-table td:last-child { width: 43%; min-width: 240px; }
 
         .computer-page .cp-save {
           position: sticky;
@@ -2316,10 +3029,7 @@ export default function ComputerPage() {
           box-shadow: 0 -5px 20px #192e2708;
         }
 
-        .computer-page .cp-save p {
-          margin: 0;
-          font-size: 14px;
-        }
+        .computer-page .cp-save p { margin: 0; font-size: 14px; }
 
         .computer-page .cp-notice {
           display: flex;
@@ -2334,15 +3044,13 @@ export default function ComputerPage() {
           color: #865224;
         }
 
-        .computer-page .cp-error {
-          color: #9a481d;
-        }
+        .computer-page .cp-error { color: #9a481d; }
 
         .computer-page .cp-message {
           padding: 10px 12px;
           border-radius: 8px;
           background: #f1f6f3;
-          color: var(--cp-green);
+          color: #225f49;
         }
 
         .computer-page .cp-metrics {
@@ -2361,14 +3069,8 @@ export default function ComputerPage() {
           background: #f6f9f7;
         }
 
-        .computer-page .cp-metrics span {
-          color: #687c70;
-          font-size: 13px;
-        }
-
-        .computer-page .cp-metrics strong {
-          font-size: 21px;
-        }
+        .computer-page .cp-metrics span { color: #687c70; font-size: 13px; }
+        .computer-page .cp-metrics strong { font-size: 21px; }
 
         .computer-page .cp-group {
           margin-top: 14px;
@@ -2376,44 +3078,135 @@ export default function ComputerPage() {
           border-radius: 10px;
         }
 
-        .computer-page .cp-group summary {
-          padding: 12px 14px;
-          cursor: pointer;
-          font-weight: 600;
-        }
-
-        .computer-page .cp-group .cp-table {
-          margin: 0;
-          border: 0;
-        }
+        .computer-page .cp-group summary { padding: 12px 14px; cursor: pointer; font-weight: 600; }
+        .computer-page .cp-group .cp-table { margin: 0; border: 0; }
 
         .computer-page .cp-monthly {
           --cp-green: #286b94;
           --cp-border: #dce7ef;
         }
 
-        .computer-page .cp-monthly thead {
-          background: #ebf4fa;
-          color: #315b74;
+        .computer-page .cp-monthly thead { background: #ebf4fa; color: #315b74; }
+        .computer-page .cp-monthly-table table { min-width: 2100px; }
+        .computer-page .cp-monthly-table tbody th { min-width: 190px; }
+        .computer-page .cp-advisor-name { min-width: 140px; color: #286b94; font-weight: 600; }
+        .computer-page .cp-score { text-align: center; font-weight: 600; }
+
+        .computer-page .cp-download-panel {
+          display: grid;
+          gap: 15px;
+          padding: 20px;
+          margin-block: 18px;
+          border: 1px solid #cddfeb;
+          border-radius: 14px;
+          background: linear-gradient(120deg, #f1f7fc, #fff);
         }
 
-        .computer-page .cp-monthly-table table {
-          min-width: 2100px;
+        .computer-page button.cp-statistics-button { border-color: #243e59; background: #243e59; }
+        .computer-page button.cp-notice-button { border-color: #9a5428; background: #9a5428; }
+        .computer-page .cp-statistics-help { margin: 0; color: #577184; font-size: 13px; }
+
+        .computer-page .cp-notice-dialog {
+          --cp-green: #286b94;
+          --cp-border: #dce7ef;
+          width: min(1180px, calc(100vw - 28px));
+          max-width: none;
+          max-height: calc(100dvh - 32px);
+          padding: 0;
+          border: 1px solid #cbdce7;
+          border-radius: 18px;
+          background: #fff;
+          color: #203a4d;
+          font: 15px/1.7 'IBM Plex Sans Arabic', Tahoma, sans-serif;
+          box-shadow: 0 25px 100px #0e233b40;
         }
 
-        .computer-page .cp-monthly-table tbody th {
-          min-width: 190px;
+        .computer-page .cp-notice-dialog::backdrop {
+          background: #14283e99;
         }
 
-        .computer-page .cp-advisor-name {
-          min-width: 140px;
-          color: #286b94;
-          font-weight: 600;
+        .computer-page .cp-dialog-header {
+          padding: 20px;
+          border-bottom: 1px solid #dce7ef;
+          background: #f2f7fb;
         }
 
-        .computer-page .cp-score {
-          text-align: center;
-          font-weight: 600;
+        .computer-page .cp-dialog-body { padding: 20px; }
+
+        .computer-page .cp-dialog-footer {
+          position: sticky;
+          bottom: 0;
+          z-index: 3;
+          padding: 15px 20px;
+          border-top: 1px solid #dce7ef;
+          background: #fff;
+          box-shadow: 0 -5px 20px #203a4d0a;
+        }
+
+        .computer-page .cp-notice-options {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 20px;
+          margin-block: 16px;
+        }
+
+        .computer-page label.cp-checkbox-label {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+
+        .computer-page input[type='checkbox'] {
+          width: 19px;
+          height: 19px;
+          min-height: 0;
+          padding: 0;
+          accent-color: #286b94;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+
+        .computer-page .cp-notice-selection {
+          padding: 16px;
+          border: 1px solid #dce7ef;
+          border-radius: 12px;
+          background: #fbfdff;
+        }
+
+        .computer-page .cp-notice-table {
+          max-height: 400px;
+          background: #fff;
+        }
+
+        .computer-page .cp-notice-table table { min-width: 800px; }
+
+        .computer-page tbody tr.cp-excluded-row {
+          background: #f2f3f5;
+          color: #87919a;
+        }
+
+        .computer-page .cp-excluded-row td,
+        .computer-page .cp-excluded-row th { opacity: .7; }
+
+        .computer-page .cp-excluded-row td:last-child { opacity: 1; }
+
+        .computer-page .cp-missing-count { color: #a54028; font-weight: 700; }
+
+        .computer-page .cp-notice-preview {
+          margin-top: 20px;
+          padding: 16px;
+          border: 1px solid #dce7ef;
+          border-radius: 12px;
+          background: #edf2f7;
+        }
+
+        .computer-page .cp-notice-preview img {
+          display: block;
+          width: min(100%, 760px);
+          height: auto;
+          margin: 15px auto 0;
+          background: #fff;
+          box-shadow: 0 5px 20px #203a4d15;
         }
 
         .computer-page :is(a, button, input, select, textarea, summary):focus-visible {
@@ -2427,22 +3220,17 @@ export default function ComputerPage() {
             grid-template-columns: repeat(2, minmax(0, 1fr));
           }
 
-          .computer-page .cp-nav button {
-            padding-inline: 8px;
-            font-size: 13px;
-          }
+          .computer-page .cp-nav button { padding-inline: 8px; font-size: 13px; }
+          .computer-page .cp-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-          .computer-page .cp-filters {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-          }
+          .computer-page .cp-save button,
+          .computer-page .cp-download-panel .cp-actions button,
+          .computer-page .cp-dialog-footer .cp-actions button { width: 100%; }
 
-          .computer-page .cp-save button {
-            width: 100%;
-          }
-
-          .computer-page .cp-intro {
-            padding: 18px;
-          }
+          .computer-page .cp-intro { padding: 18px; }
+          .computer-page .cp-dialog-body { padding: 12px; }
+          .computer-page .cp-dialog-footer .cp-actions { width: 100%; }
+          .computer-page .cp-dialog-header h2 { font-size: 21px; }
         }
       `}</style>
     </section>
