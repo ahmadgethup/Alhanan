@@ -2610,6 +2610,103 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
 }
 
 /* الشاشة الرئيسية */
+/* الشاشة الرئيسية */
+
+/* عدّاد يصعد من القيمة السابقة إلى الجديدة */
+function AnimatedNumber({ value }) {
+  const [shown, setShown] = useState(0);
+  const last = useRef(0);
+
+  useEffect(() => {
+    const from = last.current;
+    last.current = value;
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setShown(value);
+      return;
+    }
+
+    let frame;
+    const start = performance.now();
+
+    const tick = now => {
+      const t = Math.min(1, (now - start) / 900);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setShown(Math.round(from + (value - from) * eased));
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+
+  return number.format(shown);
+}
+
+const tabIcons = {
+  students: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
+  reports: (
+    <>
+      <path d="M3 3v18h18" />
+      <path d="M7 16v-4M12 16V8M17 16V6" />
+    </>
+  ),
+  monthly: (
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6" />
+      <path d="M8 18v-3M12 18v-6M16 18v-4" />
+    </>
+  ),
+  advisors: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="m16 11 2 2 4-4" />
+    </>
+  ),
+  teachers: (
+    <>
+      <path d="M22 10 12 5 2 10l10 5 10-5z" />
+      <path d="M6 12v5c3 3 9 3 12 0v-5" />
+    </>
+  ),
+};
+
+const tabs = [
+  ['students', 'إدارة الطلاب'],
+  ['reports', 'الإنجاز والتقارير'],
+  ['monthly', 'الدرجات والإحصائيات'],
+  ['advisors', 'مرشدو الصفوف'],
+  ['teachers', 'إدارة المعلمين'],
+];
+
+/* رموز خفيفة تتحرك في خلفية الشريط العلوي */
+const heroGlyphs = [
+  { t: 'π', x: 6, y: 22, s: 44 },
+  { t: 'Σx', x: 27, y: 70, s: 30 },
+  { t: 'H₂O', x: 46, y: 16, s: 24 },
+  { t: '</>', x: 64, y: 72, s: 26 },
+  { t: 'ض', x: 90, y: 30, s: 46, ar: true },
+  { t: '01101', x: 38, y: 88, s: 16 },
+  { t: '∫', x: 58, y: 38, s: 50 },
+  { t: 'CO₂', x: 15, y: 82, s: 20 },
+  { t: '{ }', x: 96, y: 84, s: 28 },
+  { t: '√x', x: 79, y: 10, s: 26 },
+].map((g, i) => ({
+  ...g,
+  d: 8 + ((i * 7) % 7),
+  dl: -((i * 1.9) % 8),
+  r: (i % 2 ? 1 : -1) * (4 + (i % 4)),
+}));
+
 export default function ComputerPage() {
   const [tab, setTab] = useState('students');
 
@@ -2685,6 +2782,10 @@ export default function ComputerPage() {
     ));
   }
 
+  const classCount = students
+    ? new Set(students.map(student => classKey(student.grade, student.section))).size
+    : 0;
+
   return (
     <section className="computer-page" dir="rtl" lang="ar">
       <link
@@ -2694,36 +2795,83 @@ export default function ComputerPage() {
       />
 
       <div className="cp-shell">
-        <header className="cp-header">
-          <div className="cp-brand">
-            <img src="/hanan-logo-new.png" alt="" width={54} height={46} />
-            <strong>ثانوية حنان الأهلية للبنين</strong>
+        <header className="cp-hero">
+          <div className="cp-hero-sky" aria-hidden="true">
+            {heroGlyphs.map((g, i) => (
+              <span
+                key={i}
+                className={`cp-glyph${g.ar ? ' cp-glyph-ar' : ''}`}
+                style={{
+                  '--x': `${g.x}%`,
+                  '--y': `${g.y}%`,
+                  '--s': `${g.s}px`,
+                  '--d': `${g.d}s`,
+                  '--dl': `${g.dl}s`,
+                  '--r': `${g.r}deg`,
+                }}
+              >
+                {g.t}
+              </span>
+            ))}
           </div>
-          <form action="/computer/logout" method="post"><button className="cp-quiet" type="submit">تسجيل الخروج ←</button></form>
+
+          <div className="cp-topbar">
+            <div className="cp-brand">
+              <span className="cp-logo">
+                <img src="/hanan-logo-new.png" alt="" width={54} height={46} />
+              </span>
+              <strong>ثانوية حنان الأهلية للبنين</strong>
+            </div>
+
+            <form action="/computer/logout" method="post">
+              <button className="cp-logout" type="submit">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 21h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4" />
+                  <path d="m8 17-5-5 5-5" />
+                  <path d="M3 12h12" />
+                </svg>
+                تسجيل الخروج
+              </button>
+            </form>
+          </div>
+
+          <div className="cp-hero-main">
+            <div className="cp-intro">
+              <span className="cp-badge cp-badge-dark">إدارة المنصة</span>
+              <h1>قسم <span>الحاسبات</span></h1>
+              <p>إدارة الطلاب والتقييمات والبطاقات والإحصائيات والبلاغات.</p>
+            </div>
+
+            <dl className="cp-stats">
+              <div>
+                <dt>الطلاب</dt>
+                <dd>{students ? <AnimatedNumber value={students.length} /> : '—'}</dd>
+              </div>
+              <div>
+                <dt>الصفوف والشعب</dt>
+                <dd>{students ? <AnimatedNumber value={classCount} /> : '—'}</dd>
+              </div>
+              <div>
+                <dt>المواد</dt>
+                <dd><AnimatedNumber value={subjects.length} /></dd>
+              </div>
+            </dl>
+          </div>
         </header>
 
-        <div className="cp-intro">
-          <span className="cp-badge">إدارة المنصة</span>
-          <h1>قسم الحاسبات</h1>
-          <p>إدارة الطلاب والتقييمات والبطاقات والإحصائيات والبلاغات.</p>
-        </div>
-
         <nav className="cp-nav" aria-label="أقسام الحاسبات">
-          {[
-            ['students', 'إدارة الطلاب'],
-            ['reports', 'الإنجاز والتقارير'],
-            ['monthly', 'الدرجات والإحصائيات'],
-            ['advisors', 'مرشدو الصفوف'],
-            ['teachers', 'إدارة المعلمين'],
-          ].map(([value, label]) => (
+          {tabs.map(([value, label]) => (
             <button
               type="button"
               key={value}
-              className="cp-quiet"
+              className="cp-tab"
               aria-pressed={tab === value}
               onClick={() => open(value)}
             >
-              {label}
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {tabIcons[value]}
+              </svg>
+              <span>{label}</span>
             </button>
           ))}
         </nav>
@@ -2737,20 +2885,33 @@ export default function ComputerPage() {
           </div>
         )}
 
-        {!students && !rosterError && <p role="status">جارٍ تحميل الطلاب…</p>}
+        {!students && !rosterError && (
+          <div className="cp-loading" role="status">
+            <div className="cp-loading-head">
+              <span className="cp-spinner" aria-hidden="true" />
+              جارٍ تحميل الطلاب…
+            </div>
+            <div className="cp-skeleton" aria-hidden="true">
+              <span /><span /><span /><span />
+            </div>
+          </div>
+        )}
 
         {students && (
           <>
-            <div hidden={tab !== 'teachers'}>{opened.teachers && <TeacherManager students={students} />}</div>
-            <div hidden={tab !== 'students'}>
+            <div className="cp-panel" hidden={tab !== 'teachers'}>
+              {opened.teachers && <TeacherManager students={students} />}
+            </div>
+
+            <div className="cp-panel" hidden={tab !== 'students'}>
               <StudentManager students={students} refresh={refreshStudents} />
             </div>
 
-            <div hidden={tab !== 'reports'}>
+            <div className="cp-panel" hidden={tab !== 'reports'}>
               {opened.reports && <MonthlyRatingReports students={students} />}
             </div>
 
-            <div hidden={tab !== 'monthly'}>
+            <div className="cp-panel" hidden={tab !== 'monthly'}>
               {opened.monthly && (
                 <MonthlyCards
                   students={students}
@@ -2763,7 +2924,7 @@ export default function ComputerPage() {
               )}
             </div>
 
-            <div hidden={tab !== 'advisors'}>
+            <div className="cp-panel" hidden={tab !== 'advisors'}>
               {advisorError && (
                 <div className="cp-notice" role="alert">
                   <span>{advisorError}</span>
@@ -2787,12 +2948,18 @@ export default function ComputerPage() {
         .computer-page {
           --cp-ink: #192e27;
           --cp-green: #225f49;
+          --cp-green-2: #163f31;
+          --cp-gold: #e2bd66;
           --cp-border: #dce6e1;
+          --cp-ease: cubic-bezier(.16, 1, .3, 1);
           width: 100%;
           max-width: none;
           min-height: 100vh;
           margin: 0;
-          background: #f4f7f5;
+          background:
+            radial-gradient(1100px 480px at 100% 0, #e2eee8, transparent 62%),
+            radial-gradient(900px 420px at 0 100%, #e9f0ea, transparent 60%),
+            #f3f6f4;
           color: var(--cp-ink);
           font: 16px/1.7 'IBM Plex Sans Arabic', Tahoma, sans-serif;
         }
@@ -2804,11 +2971,300 @@ export default function ComputerPage() {
         .computer-page .cp-shell {
           width: min(100%, 1440px);
           margin-inline: auto;
-          padding: 18px clamp(14px, 4vw, 40px) 40px;
+          padding: 14px clamp(10px, 3vw, 32px) 48px;
+        }
+
+        /* ───────── الشريط العلوي ───────── */
+        .computer-page .cp-hero {
+          position: relative;
+          isolation: isolate;
+          overflow: hidden;
+          margin-bottom: 16px;
+          padding: 16px clamp(16px, 3vw, 32px) clamp(22px, 3vw, 32px);
+          border-radius: 24px;
+          color: #f4f8f2;
+          background:
+            radial-gradient(ellipse at 12% 0%, #2d6c50, transparent 55%),
+            radial-gradient(ellipse at 100% 100%, #4b5a3255, transparent 50%),
+            linear-gradient(135deg, #0d271d, #143a2b 55%, #0b2118);
+          box-shadow: 0 22px 50px -26px #0b2118aa;
+          animation: cp-drop .7s var(--cp-ease) both;
+        }
+
+        .computer-page .cp-hero::before {
+          content: '';
+          position: absolute;
+          inset: -40px;
+          z-index: -2;
+          background-image:
+            linear-gradient(#8fe3b00c 1px, transparent 1px),
+            linear-gradient(90deg, #8fe3b00c 1px, transparent 1px);
+          background-size: 40px 40px;
+          -webkit-mask-image: radial-gradient(ellipse at 70% 40%, #000 10%, transparent 70%);
+          mask-image: radial-gradient(ellipse at 70% 40%, #000 10%, transparent 70%);
+          animation: cp-grid 26s linear infinite;
+        }
+
+        .computer-page .cp-hero::after {
+          content: '';
+          position: absolute;
+          inset-inline: 0;
+          bottom: 0;
+          height: 2px;
+          background: linear-gradient(90deg, transparent, var(--cp-gold), transparent);
+          background-size: 35% 100%;
+          background-repeat: no-repeat;
+          opacity: .7;
+          animation: cp-scan 6s ease-in-out infinite;
+        }
+
+        .computer-page .cp-hero-sky {
+          position: absolute;
+          inset: 0;
+          z-index: -1;
+          pointer-events: none;
+          user-select: none;
+          color: #8fe3b0;
+        }
+
+        .computer-page .cp-glyph {
+          position: absolute;
+          left: var(--x);
+          top: var(--y);
+          font: italic 600 var(--s) / 1 'Cambria Math', 'Times New Roman', serif;
+          direction: ltr;
+          white-space: nowrap;
+          opacity: .12;
+          animation: cp-float var(--d) ease-in-out var(--dl) infinite alternate;
+        }
+
+        .computer-page .cp-glyph-ar {
+          font-family: 'Traditional Arabic', 'Amiri', serif;
+          font-style: normal;
+          font-weight: 700;
+          opacity: .1;
+        }
+
+        .computer-page .cp-topbar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding-bottom: 14px;
+          border-bottom: 1px solid #ffffff1a;
+        }
+
+        .computer-page .cp-brand {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          font-size: clamp(14px, 1.8vw, 17px);
+        }
+
+        .computer-page .cp-logo {
+          display: grid;
+          place-items: center;
+          width: 52px;
+          height: 52px;
+          flex-shrink: 0;
+          border-radius: 16px;
+          background: #ffffff10;
+          border: 1px solid #ffffff22;
+        }
+
+        .computer-page .cp-logo img {
+          width: 40px;
+          height: 34px;
+          object-fit: contain;
+        }
+
+        .computer-page .cp-hero .cp-logout {
+          min-height: 40px;
+          border: 1px solid #ffffff30;
+          background: #ffffff0f;
+          color: #f4f8f2;
+          box-shadow: none;
+        }
+
+        .computer-page .cp-hero .cp-logout svg { width: 18px; height: 18px; }
+
+        .computer-page .cp-hero-main {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: flex-end;
+          justify-content: space-between;
+          gap: 22px;
+          margin-top: clamp(16px, 3vw, 28px);
+        }
+
+        .computer-page .cp-intro > * { animation: cp-up .7s var(--cp-ease) both; }
+        .computer-page .cp-intro > :nth-child(2) { animation-delay: .08s; }
+        .computer-page .cp-intro > :nth-child(3) { animation-delay: .16s; }
+
+        .computer-page .cp-intro h1 {
+          margin: 8px 0 2px;
+          color: #fff;
+          font-size: clamp(32px, 4.4vw, 50px);
+          font-weight: 700;
+          line-height: 1.3;
+        }
+
+        .computer-page .cp-intro h1 span {
+          background: linear-gradient(100deg, #f2cc78 30%, #fff3cf 50%, #f2cc78 70%);
+          background-size: 250% 100%;
+          -webkit-background-clip: text;
+          background-clip: text;
+          -webkit-text-fill-color: transparent;
+          animation: cp-shine 6s linear infinite;
+        }
+
+        .computer-page .cp-intro p {
+          margin: 0;
+          color: #c3d6ca;
+        }
+
+        .computer-page .cp-stats {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(108px, 1fr));
+          gap: 10px;
+          margin: 0;
+        }
+
+        .computer-page .cp-stats div {
+          padding: 12px 16px;
+          border: 1px solid #ffffff1c;
+          border-radius: 16px;
+          background: #ffffff0d;
+          -webkit-backdrop-filter: blur(6px);
+          backdrop-filter: blur(6px);
+          animation: cp-up .7s .2s var(--cp-ease) both;
+        }
+
+        .computer-page .cp-stats div:nth-child(2) { animation-delay: .28s; }
+        .computer-page .cp-stats div:nth-child(3) { animation-delay: .36s; }
+
+        .computer-page .cp-stats dt {
+          color: #b9cdc1;
+          font-size: 12.5px;
+        }
+
+        .computer-page .cp-stats dd {
+          margin: 0;
+          color: #fff;
+          font-size: clamp(22px, 2.6vw, 30px);
+          font-weight: 700;
+          line-height: 1.4;
+          font-variant-numeric: tabular-nums;
+        }
+
+        /* ───────── التبويبات ───────── */
+        .computer-page .cp-nav {
+          position: sticky;
+          top: 8px;
+          z-index: 20;
+          display: flex;
+          gap: 6px;
+          margin-bottom: 18px;
+          padding: 6px;
+          overflow-x: auto;
+          border: 1px solid var(--cp-border);
+          border-radius: 18px;
+          background: #ffffffe0;
+          -webkit-backdrop-filter: blur(12px);
+          backdrop-filter: blur(12px);
+          box-shadow: 0 12px 30px -20px #192e2780;
+          scrollbar-width: none;
+          animation: cp-up .6s .1s var(--cp-ease) both;
+        }
+
+        .computer-page .cp-nav::-webkit-scrollbar { display: none; }
+
+        .computer-page .cp-nav .cp-tab {
+          flex: 1 0 auto;
+          min-height: 46px;
+          padding: 9px 16px;
+          border: 0;
+          border-radius: 13px;
+          background: transparent;
+          color: #4c6659;
+          white-space: nowrap;
+          box-shadow: none;
+        }
+
+        .computer-page .cp-tab svg {
+          width: 19px;
+          height: 19px;
+          flex-shrink: 0;
+          transition: transform .35s var(--cp-ease);
+        }
+
+        .computer-page .cp-nav .cp-tab[aria-pressed='true'] {
+          background: linear-gradient(135deg, #2a7559, #163f31);
+          color: #fff;
+          box-shadow: 0 8px 18px -8px #163f31cc, inset 0 1px 0 #ffffff26;
+        }
+
+        .computer-page .cp-tab[aria-pressed='true'] svg { transform: scale(1.1) rotate(-6deg); }
+
+        .computer-page .cp-panel:not([hidden]) { animation: cp-up .45s var(--cp-ease) both; }
+
+        /* ───────── البطاقات والعناوين ───────── */
+        .computer-page h1 { margin: 7px 0; line-height: 1.35; }
+        .computer-page h2 { margin: 0; font-size: clamp(21px, 2.4vw, 27px); line-height: 1.5; }
+        .computer-page h3 { margin: 0; font-size: 18px; }
+        .computer-page .cp-muted { margin: 4px 0 0; color: #607369; font-size: 14.5px; }
+
+        .computer-page .cp-card {
+          position: relative;
+          min-width: 0;
+          padding: clamp(16px, 2.5vw, 26px);
+          border: 1px solid var(--cp-border);
+          border-radius: 20px;
+          background: #fff;
+          box-shadow: 0 1px 2px #192e270a, 0 14px 34px -22px #192e2740;
+        }
+
+        .computer-page .cp-card::before {
+          content: '';
+          position: absolute;
+          inset-inline: 28px;
+          top: -1px;
+          height: 3px;
+          border-radius: 0 0 4px 4px;
+          background: linear-gradient(90deg, transparent, var(--cp-green), var(--cp-gold), var(--cp-green), transparent);
+          opacity: .8;
+        }
+
+        .computer-page .cp-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          padding: 3px 11px;
+          border: 1px solid #d3e2d9;
+          border-radius: 999px;
+          background: color-mix(in srgb, var(--cp-green) 6%, #fff);
+          color: var(--cp-green);
+          font-size: 12px;
+          font-weight: 600;
+        }
+
+        .computer-page .cp-badge::before {
+          content: '';
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: currentColor;
+          animation: cp-ping 2.2s ease-out infinite;
+        }
+
+        .computer-page .cp-badge-dark {
+          border-color: #ffffff26;
+          background: #ffffff12;
+          color: var(--cp-gold);
         }
 
         .computer-page .cp-header,
-        .computer-page .cp-brand,
         .computer-page .cp-toolbar,
         .computer-page .cp-actions,
         .computer-page .cp-save,
@@ -2818,7 +3274,7 @@ export default function ComputerPage() {
           display: flex;
           flex-wrap: wrap;
           align-items: center;
-          gap: 12px;
+          gap: 10px;
         }
 
         .computer-page .cp-header,
@@ -2830,113 +3286,110 @@ export default function ComputerPage() {
         }
 
         .computer-page .cp-row-actions { flex-wrap: nowrap; gap: 8px; }
-        .computer-page .cp-row-actions button { white-space: nowrap; }
-
-        .computer-page .cp-header {
-          padding-bottom: 16px;
-          border-bottom: 1px solid var(--cp-border);
-        }
-
-        .computer-page .cp-brand img {
-          object-fit: contain;
-          flex-shrink: 0;
-        }
+        .computer-page .cp-row-actions button { min-height: 36px; padding: 6px 12px; white-space: nowrap; }
 
         .computer-page .cp-back {
           padding: 8px 12px;
           border: 1px solid var(--cp-border);
-          border-radius: 9px;
+          border-radius: 10px;
           background: #fff;
           color: var(--cp-green);
           text-decoration: none;
           font-size: 14px;
         }
 
-        .computer-page .cp-intro {
-          margin-block: 22px;
-          padding: 24px;
-          border: 1px solid var(--cp-border);
-          border-radius: 18px;
-          background: linear-gradient(110deg, #fff, #eaf3ee);
-        }
-
-        .computer-page h1 {
-          margin: 7px 0;
-          font-size: clamp(30px, 4vw, 43px);
-          line-height: 1.35;
-        }
-
-        .computer-page h2 { margin: 0; font-size: clamp(21px, 2.4vw, 28px); }
-        .computer-page h3 { margin: 0; font-size: 19px; }
-        .computer-page .cp-intro p,
-        .computer-page .cp-muted { margin: 4px 0 0; color: #607369; }
-
-        .computer-page .cp-badge {
-          display: inline-flex;
-          padding: 3px 10px;
-          border: 1px solid #d3e2d9;
-          border-radius: 999px;
-          background: #fff;
-          color: var(--cp-green);
-          font-size: 12px;
-          font-weight: 600;
-        }
-
-        .computer-page .cp-nav {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 10px;
-          margin-bottom: 20px;
-        }
-
+        /* ───────── الأزرار ───────── */
         .computer-page button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
           min-height: 42px;
-          padding: 9px 15px;
-          border: 1px solid var(--cp-green);
-          border-radius: 10px;
-          background: var(--cp-green);
+          padding: 9px 16px;
+          border: 1px solid transparent;
+          border-radius: 12px;
+          background: linear-gradient(135deg, var(--cp-green), var(--cp-green-2));
           color: #fff;
           cursor: pointer;
           font: inherit;
           font-size: 14px;
           font-weight: 600;
+          box-shadow: 0 6px 14px -9px var(--cp-green), inset 0 1px 0 #ffffff26;
+          transition: transform .2s var(--cp-ease), box-shadow .2s, background-color .2s,
+            border-color .2s, color .2s, filter .2s;
         }
 
         .computer-page button.cp-quiet {
           border-color: var(--cp-border);
           background: #fff;
           color: var(--cp-green);
+          box-shadow: 0 1px 2px #192e270d;
         }
 
         .computer-page button.cp-danger {
           border-color: #efc7c3;
           background: #fff3f2;
           color: #a43129;
+          box-shadow: none;
         }
 
-        .computer-page button.cp-danger:not(:disabled):hover { background: #ffe7e4; }
+        .computer-page button.cp-statistics-button { background: linear-gradient(135deg, #34587d, #1d3349); box-shadow: 0 6px 14px -9px #1d3349; }
+        .computer-page button.cp-notice-button { background: linear-gradient(135deg, #b46a3d, #8a4720); box-shadow: 0 6px 14px -9px #8a4720; }
 
-        .computer-page .cp-nav button[aria-pressed='true'] {
-          border-color: var(--cp-green);
-          background: var(--cp-green);
-          color: #fff;
+        .computer-page button:not(:disabled):active { transform: scale(.97); }
+
+        .computer-page button:disabled {
+          opacity: .5;
+          cursor: not-allowed;
+          filter: grayscale(.2);
         }
 
-        .computer-page button:disabled { opacity: .5; cursor: default; }
+        @media (hover: hover) {
+          .computer-page button:not(:disabled):hover {
+            transform: translateY(-1px);
+            filter: brightness(1.07);
+            box-shadow: 0 10px 20px -10px var(--cp-green), inset 0 1px 0 #ffffff26;
+          }
 
-        .computer-page .cp-card {
-          min-width: 0;
-          padding: clamp(14px, 2.5vw, 24px);
-          border: 1px solid var(--cp-border);
-          border-radius: 16px;
-          background: #fff;
-          box-shadow: 0 6px 24px #192e2707;
+          .computer-page button.cp-quiet:not(:disabled):hover {
+            filter: none;
+            border-color: color-mix(in srgb, var(--cp-green) 35%, #fff);
+            background: color-mix(in srgb, var(--cp-green) 7%, #fff);
+          }
+
+          .computer-page button.cp-danger:not(:disabled):hover {
+            filter: none;
+            border-color: #e5aaa4;
+            background: #ffe7e4;
+            box-shadow: 0 8px 16px -10px #a43129;
+          }
+
+          .computer-page .cp-nav .cp-tab:not([aria-pressed='true']):hover {
+            transform: none;
+            filter: none;
+            background: #eef5f1;
+            color: var(--cp-green);
+            box-shadow: none;
+          }
+
+          .computer-page .cp-nav .cp-tab:not([aria-pressed='true']):hover svg { transform: translateY(-2px); }
+
+          .computer-page .cp-hero .cp-logout:not(:disabled):hover {
+            border-color: var(--cp-gold);
+            background: #ffffff1c;
+            color: var(--cp-gold);
+            box-shadow: none;
+          }
+
+          .computer-page tbody tr:hover { background: color-mix(in srgb, var(--cp-green) 5%, #fff); }
         }
 
+        /* ───────── الحقول ───────── */
         .computer-page label {
           display: grid;
           gap: 6px;
           min-width: 0;
+          color: #2f4a3f;
           font-size: 14px;
           font-weight: 600;
         }
@@ -2946,18 +3399,57 @@ export default function ComputerPage() {
         .computer-page textarea {
           width: 100%;
           min-width: 0;
-          min-height: 43px;
-          padding: 9px 11px;
+          min-height: 44px;
+          padding: 9px 12px;
           border: 1px solid #cad9d1;
-          border-radius: 9px;
-          background: #fff;
+          border-radius: 11px;
+          background: #fbfdfc;
           color: var(--cp-ink);
           font: inherit;
           font-size: 15px;
+          transition: border-color .2s, box-shadow .2s, background-color .2s;
         }
+
+        .computer-page select {
+          -webkit-appearance: none;
+          appearance: none;
+          padding-inline-end: 36px;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23607369' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+          background-repeat: no-repeat;
+          background-position: left 12px center;
+          background-size: 15px;
+        }
+
+        .computer-page input:hover,
+        .computer-page select:hover,
+        .computer-page textarea:hover { border-color: #b3c9bd; }
+
+        .computer-page input:focus,
+        .computer-page select:focus,
+        .computer-page textarea:focus {
+          outline: none;
+          border-color: var(--cp-green);
+          background-color: #fff;
+          box-shadow: 0 0 0 4px color-mix(in srgb, var(--cp-green) 15%, transparent);
+        }
+
+        .computer-page input:disabled,
+        .computer-page select:disabled,
+        .computer-page textarea:disabled { opacity: .6; cursor: not-allowed; }
 
         .computer-page textarea { min-height: 95px; resize: vertical; }
         .computer-page .cp-monthly-table textarea { min-width: 190px; }
+
+        .computer-page input[type='checkbox'] {
+          width: 19px;
+          height: 19px;
+          min-height: 0;
+          padding: 0;
+          box-shadow: none;
+          accent-color: var(--cp-green);
+          cursor: pointer;
+          flex-shrink: 0;
+        }
 
         .computer-page .cp-filters {
           display: grid;
@@ -2975,31 +3467,36 @@ export default function ComputerPage() {
         }
 
         .computer-page .cp-editor {
-          padding: 18px;
           margin-top: 18px;
-          border: 1px solid #e9dbc4;
-          border-radius: 12px;
-          background: #fffcf7;
+          padding: 18px;
+          border: 1px dashed #e0c48e;
+          border-radius: 16px;
+          background: linear-gradient(160deg, #fffdf8, #fff6e6);
+          animation: cp-up .4s var(--cp-ease) both;
         }
 
+        /* ───────── الجداول ───────── */
         .computer-page .cp-table {
           max-height: 63vh;
           overflow: auto;
           margin-top: 16px;
           border: 1px solid var(--cp-border);
-          border-radius: 12px;
+          border-radius: 14px;
+          background: #fff;
+          scrollbar-width: thin;
         }
 
         .computer-page table {
           width: 100%;
           min-width: 560px;
-          border-collapse: collapse;
+          border-collapse: separate;
+          border-spacing: 0;
         }
 
         .computer-page th,
         .computer-page td {
-          padding: 11px 13px;
-          border-bottom: 1px solid #e5ede8;
+          padding: 11px 14px;
+          border-bottom: 1px solid #e8efeb;
           text-align: start;
           vertical-align: middle;
         }
@@ -3012,10 +3509,20 @@ export default function ComputerPage() {
           color: #355547;
         }
 
-        .computer-page thead th { font-size: 13px; }
+        .computer-page thead th {
+          font-size: 13px;
+          font-weight: 700;
+          white-space: nowrap;
+          border-bottom-color: #d6e4dc;
+        }
+
         .computer-page tbody th { font-weight: 500; }
+        .computer-page tbody tr { transition: background-color .15s; }
         .computer-page tbody tr:nth-child(even) { background: #fafcfb; }
+        .computer-page tbody tr:last-child > * { border-bottom: 0; }
+
         .computer-page tbody tr.cp-pending { background: #fff7eb; }
+        .computer-page tbody tr.cp-pending > :first-child { box-shadow: inset -3px 0 0 #e0a84a; }
 
         .computer-page .cp-table small {
           display: block;
@@ -3026,16 +3533,19 @@ export default function ComputerPage() {
 
         .computer-page .cp-advisors-table td:last-child { width: 43%; min-width: 240px; }
 
+        /* ───────── شريط الحفظ والرسائل ───────── */
         .computer-page .cp-save {
           position: sticky;
-          bottom: 0;
-          z-index: 2;
+          bottom: 12px;
+          z-index: 5;
           margin-top: 16px;
-          padding: 14px 16px;
+          padding: 12px 16px;
           border: 1px solid var(--cp-border);
-          border-radius: 12px;
-          background: #fff;
-          box-shadow: 0 -5px 20px #192e2708;
+          border-radius: 16px;
+          background: #ffffffeb;
+          -webkit-backdrop-filter: blur(10px);
+          backdrop-filter: blur(10px);
+          box-shadow: 0 14px 32px -16px #192e2750;
         }
 
         .computer-page .cp-save p { margin: 0; font-size: 14px; }
@@ -3046,22 +3556,53 @@ export default function ComputerPage() {
           align-items: center;
           gap: 12px;
           margin-bottom: 16px;
-          padding: 14px;
+          padding: 14px 16px;
           border: 1px solid #ebd6b8;
-          border-radius: 12px;
+          border-radius: 14px;
           background: #fff8ed;
           color: #865224;
+          animation: cp-up .4s var(--cp-ease) both;
         }
 
-        .computer-page .cp-error { color: #9a481d; }
+        .computer-page .cp-error {
+          padding: 10px 14px;
+          border: 1px solid #f3d3c1;
+          border-radius: 12px;
+          background: #fff5ef;
+          color: #9a481d;
+          animation: cp-shake .45s ease;
+        }
 
         .computer-page .cp-message {
-          padding: 10px 12px;
-          border-radius: 8px;
-          background: #f1f6f3;
-          color: #225f49;
+          padding: 10px 14px;
+          border: 1px solid color-mix(in srgb, var(--cp-green) 20%, #fff);
+          border-radius: 12px;
+          background: color-mix(in srgb, var(--cp-green) 7%, #fff);
+          color: var(--cp-green);
+          animation: cp-up .35s var(--cp-ease) both;
         }
 
+        .computer-page .cp-card > p[role='status']:not([class]),
+        .computer-page .cp-panel > p[role='status']:not([class]) {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          color: #4c6659;
+          font-weight: 600;
+        }
+
+        .computer-page .cp-card > p[role='status']:not([class])::before,
+        .computer-page .cp-panel > p[role='status']:not([class])::before {
+          content: '';
+          width: 18px;
+          height: 18px;
+          border-radius: 50%;
+          border: 2.5px solid #d7e6de;
+          border-top-color: var(--cp-green);
+          animation: cp-spin .8s linear infinite;
+        }
+
+        /* ───────── الأرقام ───────── */
         .computer-page .cp-metrics {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -3070,28 +3611,88 @@ export default function ComputerPage() {
         }
 
         .computer-page .cp-metrics div {
+          position: relative;
+          overflow: hidden;
           display: grid;
-          gap: 4px;
-          padding: 14px 16px;
+          gap: 2px;
+          padding: 16px 18px;
           border: 1px solid var(--cp-border);
-          border-radius: 12px;
-          background: #f6f9f7;
+          border-radius: 16px;
+          background: linear-gradient(160deg, #fff, color-mix(in srgb, var(--cp-green) 6%, #fff));
+          animation: cp-up .5s var(--cp-ease) both;
+        }
+
+        .computer-page .cp-metrics div:nth-child(2) { animation-delay: .07s; }
+        .computer-page .cp-metrics div:nth-child(3) { animation-delay: .14s; }
+
+        .computer-page .cp-metrics div::after {
+          content: '';
+          position: absolute;
+          top: -40px;
+          inset-inline-end: -30px;
+          width: 100px;
+          height: 100px;
+          border-radius: 50%;
+          background: radial-gradient(circle, color-mix(in srgb, var(--cp-green) 18%, transparent), transparent 70%);
         }
 
         .computer-page .cp-metrics span { color: #687c70; font-size: 13px; }
-        .computer-page .cp-metrics strong { font-size: 21px; }
 
-        .computer-page .cp-group {
-          margin-top: 14px;
-          border: 1px solid var(--cp-border);
-          border-radius: 10px;
+        .computer-page .cp-metrics strong {
+          color: var(--cp-green-2);
+          font-size: 24px;
+          font-variant-numeric: tabular-nums;
         }
 
-        .computer-page .cp-group summary { padding: 12px 14px; cursor: pointer; font-weight: 600; }
-        .computer-page .cp-group .cp-table { margin: 0; border: 0; }
+        /* ───────── المجموعات القابلة للفتح ───────── */
+        .computer-page .cp-group {
+          margin-top: 12px;
+          overflow: hidden;
+          border: 1px solid var(--cp-border);
+          border-radius: 14px;
+          background: #fff;
+          transition: box-shadow .25s;
+        }
 
+        .computer-page .cp-group[open] { box-shadow: 0 12px 26px -20px #192e2780; }
+
+        .computer-page .cp-group summary {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 13px 16px;
+          cursor: pointer;
+          font-weight: 600;
+          list-style: none;
+          transition: background-color .2s;
+        }
+
+        .computer-page .cp-group summary::-webkit-details-marker { display: none; }
+
+        .computer-page .cp-group summary::before {
+          content: '';
+          width: 8px;
+          height: 8px;
+          flex-shrink: 0;
+          border-left: 2px solid var(--cp-green);
+          border-bottom: 2px solid var(--cp-green);
+          transform: rotate(45deg);
+          transition: transform .25s var(--cp-ease);
+        }
+
+        .computer-page .cp-group[open] summary {
+          border-bottom: 1px solid var(--cp-border);
+          background: color-mix(in srgb, var(--cp-green) 5%, #fff);
+        }
+
+        .computer-page .cp-group[open] summary::before { transform: rotate(-45deg); }
+        .computer-page .cp-group[open] .cp-table { animation: cp-up .35s var(--cp-ease) both; }
+        .computer-page .cp-group .cp-table { margin: 0; border: 0; border-radius: 0; }
+
+        /* ───────── قسم الدرجات (اللون الأزرق) ───────── */
         .computer-page .cp-monthly {
           --cp-green: #286b94;
+          --cp-green-2: #1c4e6d;
           --cp-border: #dce7ef;
         }
 
@@ -3099,45 +3700,53 @@ export default function ComputerPage() {
         .computer-page .cp-monthly-table table { min-width: 2100px; }
         .computer-page .cp-monthly-table tbody th { min-width: 190px; }
         .computer-page .cp-advisor-name { min-width: 140px; color: #286b94; font-weight: 600; }
-        .computer-page .cp-score { text-align: center; font-weight: 600; }
+        .computer-page .cp-score { text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 
         .computer-page .cp-download-panel {
+          position: relative;
+          overflow: hidden;
           display: grid;
           gap: 15px;
-          padding: 20px;
           margin-block: 18px;
+          padding: 20px;
           border: 1px solid #cddfeb;
-          border-radius: 14px;
-          background: linear-gradient(120deg, #f1f7fc, #fff);
+          border-radius: 18px;
+          background:
+            radial-gradient(circle at 0 0, #d9eaf6, transparent 45%),
+            linear-gradient(120deg, #f1f7fc, #fff 70%);
         }
 
-        .computer-page button.cp-statistics-button { border-color: #243e59; background: #243e59; }
-        .computer-page button.cp-notice-button { border-color: #9a5428; background: #9a5428; }
         .computer-page .cp-statistics-help { margin: 0; color: #577184; font-size: 13px; }
 
+        /* ───────── نافذة البلاغ ───────── */
         .computer-page .cp-notice-dialog {
           --cp-green: #286b94;
+          --cp-green-2: #1c4e6d;
           --cp-border: #dce7ef;
           width: min(1180px, calc(100vw - 28px));
           max-width: none;
           max-height: calc(100dvh - 32px);
           padding: 0;
           border: 1px solid #cbdce7;
-          border-radius: 18px;
+          border-radius: 22px;
           background: #fff;
           color: #203a4d;
           font: 15px/1.7 'IBM Plex Sans Arabic', Tahoma, sans-serif;
-          box-shadow: 0 25px 100px #0e233b40;
+          box-shadow: 0 30px 100px #0e233b4d;
         }
 
+        .computer-page .cp-notice-dialog[open] { animation: cp-dialog .4s var(--cp-ease) both; }
+
         .computer-page .cp-notice-dialog::backdrop {
-          background: #14283e99;
+          background: #14283e8c;
+          -webkit-backdrop-filter: blur(4px);
+          backdrop-filter: blur(4px);
         }
 
         .computer-page .cp-dialog-header {
           padding: 20px;
           border-bottom: 1px solid #dce7ef;
-          background: #f2f7fb;
+          background: linear-gradient(120deg, #eef5fb, #f8fbfd);
         }
 
         .computer-page .cp-dialog-body { padding: 20px; }
@@ -3148,7 +3757,9 @@ export default function ComputerPage() {
           z-index: 3;
           padding: 15px 20px;
           border-top: 1px solid #dce7ef;
-          background: #fff;
+          background: #ffffffef;
+          -webkit-backdrop-filter: blur(8px);
+          backdrop-filter: blur(8px);
           box-shadow: 0 -5px 20px #203a4d0a;
         }
 
@@ -3163,40 +3774,22 @@ export default function ComputerPage() {
           display: flex;
           align-items: center;
           gap: 8px;
-        }
-
-        .computer-page input[type='checkbox'] {
-          width: 19px;
-          height: 19px;
-          min-height: 0;
-          padding: 0;
-          accent-color: #286b94;
           cursor: pointer;
-          flex-shrink: 0;
         }
 
         .computer-page .cp-notice-selection {
           padding: 16px;
           border: 1px solid #dce7ef;
-          border-radius: 12px;
+          border-radius: 14px;
           background: #fbfdff;
         }
 
-        .computer-page .cp-notice-table {
-          max-height: 400px;
-          background: #fff;
-        }
-
+        .computer-page .cp-notice-table { max-height: 400px; background: #fff; }
         .computer-page .cp-notice-table table { min-width: 800px; }
 
-        .computer-page tbody tr.cp-excluded-row {
-          background: #f2f3f5;
-          color: #87919a;
-        }
-
+        .computer-page tbody tr.cp-excluded-row { background: #f2f3f5; color: #87919a; }
         .computer-page .cp-excluded-row td,
         .computer-page .cp-excluded-row th { opacity: .7; }
-
         .computer-page .cp-excluded-row td:last-child { opacity: 1; }
 
         .computer-page .cp-missing-count { color: #a54028; font-weight: 700; }
@@ -3205,8 +3798,9 @@ export default function ComputerPage() {
           margin-top: 20px;
           padding: 16px;
           border: 1px solid #dce7ef;
-          border-radius: 12px;
+          border-radius: 14px;
           background: #edf2f7;
+          animation: cp-up .45s var(--cp-ease) both;
         }
 
         .computer-page .cp-notice-preview img {
@@ -3214,32 +3808,133 @@ export default function ComputerPage() {
           width: min(100%, 760px);
           height: auto;
           margin: 15px auto 0;
+          border-radius: 6px;
           background: #fff;
-          box-shadow: 0 5px 20px #203a4d15;
+          box-shadow: 0 8px 26px #203a4d22;
         }
 
-        .computer-page :is(a, button, input, select, textarea, summary):focus-visible {
+        /* ───────── التحميل ───────── */
+        .computer-page .cp-loading {
+          padding: 20px;
+          border: 1px solid var(--cp-border);
+          border-radius: 20px;
+          background: #fff;
+          animation: cp-up .45s var(--cp-ease) both;
+        }
+
+        .computer-page .cp-loading-head {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          color: #4c6659;
+          font-weight: 600;
+        }
+
+        .computer-page .cp-spinner {
+          width: 22px;
+          height: 22px;
+          border-radius: 50%;
+          border: 3px solid #d7e6de;
+          border-top-color: var(--cp-green);
+          animation: cp-spin .8s linear infinite;
+        }
+
+        .computer-page .cp-skeleton { display: grid; gap: 10px; margin-top: 16px; }
+
+        .computer-page .cp-skeleton span {
+          height: 46px;
+          border-radius: 12px;
+          background: linear-gradient(90deg, #eaf1ed 25%, #f6faf8 50%, #eaf1ed 75%);
+          background-size: 200% 100%;
+          animation: cp-shimmer 1.3s linear infinite;
+        }
+
+        .computer-page .cp-skeleton span:first-child { width: 45%; }
+
+        .computer-page :is(a, button, summary):focus-visible {
           outline: 3px solid #76aa93;
           outline-offset: 3px;
         }
 
+        /* ───────── الحركات ───────── */
+        @keyframes cp-up {
+          from { opacity: 0; transform: translateY(14px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes cp-drop {
+          from { opacity: 0; transform: translateY(-14px) scale(.99); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes cp-dialog {
+          from { opacity: 0; transform: translateY(20px) scale(.97); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes cp-float {
+          from { transform: translateY(8px) rotate(calc(var(--r) * -1)); }
+          to { transform: translateY(-10px) rotate(var(--r)); }
+        }
+
+        @keyframes cp-grid { to { transform: translate3d(40px, 40px, 0); } }
+        @keyframes cp-scan { from { background-position: 120% 0; } to { background-position: -20% 0; } }
+        @keyframes cp-shine { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+        @keyframes cp-spin { to { transform: rotate(360deg); } }
+        @keyframes cp-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+        @keyframes cp-ping {
+          0% { box-shadow: 0 0 0 0 currentColor; }
+          80%, 100% { box-shadow: 0 0 0 6px transparent; }
+        }
+
+        @keyframes cp-shake {
+          20%, 60% { transform: translateX(-5px); }
+          40%, 80% { transform: translateX(5px); }
+        }
+
+        /* ───────── موبايل ───────── */
         @media (max-width: 650px) {
-          .computer-page .cp-nav {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+          .computer-page .cp-hero { border-radius: 20px; }
+          .computer-page .cp-brand strong { font-size: 14px; }
+          .computer-page .cp-logo { width: 44px; height: 44px; border-radius: 13px; }
+          .computer-page .cp-logo img { width: 34px; height: 29px; }
+          .computer-page .cp-hero .cp-logout { min-height: 38px; padding: 7px 12px; font-size: 13px; }
+          .computer-page .cp-hero-main { gap: 16px; }
+          .computer-page .cp-intro { width: 100%; }
+
+          .computer-page .cp-stats {
+            width: 100%;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
           }
 
-          .computer-page .cp-nav button { padding-inline: 8px; font-size: 13px; }
+          .computer-page .cp-stats div { padding: 10px 12px; border-radius: 14px; }
+          .computer-page .cp-stats dt { font-size: 11.5px; }
+
+          .computer-page .cp-nav { top: 6px; border-radius: 16px; }
+          .computer-page .cp-nav .cp-tab { flex: 0 0 auto; padding-inline: 13px; font-size: 13px; }
+
           .computer-page .cp-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
           .computer-page .cp-save button,
           .computer-page .cp-download-panel .cp-actions button,
           .computer-page .cp-dialog-footer .cp-actions button { width: 100%; }
 
-          .computer-page .cp-intro { padding: 18px; }
+          .computer-page .cp-card { border-radius: 18px; }
           .computer-page .cp-dialog-body { padding: 12px; }
           .computer-page .cp-dialog-footer .cp-actions { width: 100%; }
           .computer-page .cp-dialog-header h2 { font-size: 21px; }
+          .computer-page .cp-glyph:nth-child(2n) { display: none; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .computer-page *,
+          .computer-page *::before,
+          .computer-page *::after {
+            animation: none !important;
+            transition: none !important;
+          }
         }
       `}</style>
     </section>
