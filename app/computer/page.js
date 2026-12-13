@@ -2613,6 +2613,459 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
 /* الشاشة الرئيسية */
 
 /* عدّاد يصعد من القيمة السابقة إلى الجديدة */
+/* الشاشة الرئيسية */
+
+/* قائمة الطلاب PDF: كل شعبة في صفحة مستقلة، والأسماء مرتبة أبجدياً */
+async function exportRosterPdf(students, advisors, options) {
+  const ordered = sortRoster(students);
+  if (!ordered.length) throw new Error('لا يوجد طلاب في الاختيار الحالي.');
+
+  const { jsPDF, logo } = await loadPdfAssets();
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1240;
+  canvas.height = 1754;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('تعذّر تجهيز PDF.');
+
+  const font = '"IBM Plex Sans Arabic", Tahoma, Arial, sans-serif';
+  const accent = '#27664c';
+  const pale = '#eaf4ee';
+  const muted = '#6a8378';
+  const left = 70;
+  const right = 1170;
+  const width = right - left;
+  const tableTop = 335;
+  const tableBottom = 1625;
+  const headerHeight = 58;
+  const available = tableBottom - tableTop - headerHeight;
+
+  const advisorMap = new Map((advisors || []).map(row => [
+    classKey(row.grade, row.section), row.advisor_name,
+  ]));
+
+  /* تجميع الطلاب حسب الصف والشعبة */
+  const groups = [];
+
+  for (const student of ordered) {
+    const key = classKey(student.grade, student.section);
+    const last = groups[groups.length - 1];
+
+    if (last && last.key === key) last.students.push(student);
+    else groups.push({ key, grade: student.grade, section: student.section, students: [student] });
+  }
+
+  /* ارتفاع السطر يصغر حتى تدخل الشعبة كاملة في صفحة واحدة،
+     وإذا كانت كبيرة جداً تُكمل في صفحة ثانية */
+  const pages = [];
+
+  for (const group of groups) {
+    const rowHeight = Math.min(56, Math.max(30, Math.floor(available / group.students.length)));
+    const perPage = Math.floor(available / rowHeight);
+    const parts = Math.ceil(group.students.length / perPage);
+
+    for (let part = 0; part < parts; part += 1) {
+      pages.push({
+        group,
+        rowHeight,
+        part,
+        parts,
+        start: part * perPage,
+        rows: group.students.slice(part * perPage, (part + 1) * perPage),
+      });
+    }
+  }
+
+  function text(value, x, y, size = 24, weight = 400, align = 'right', max = width, color = '#1c303d') {
+    ctx.direction = 'rtl';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.font = `${weight} ${size}px ${font}`;
+    ctx.fillText(String(value), x, y, max);
+  }
+
+  function shape(x, y, w, h, radius) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, radius);
+    else ctx.rect(x, y, w, h);
+  }
+
+  function line(x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  const columns = [
+    { title: 'ت', width: 90 },
+    { title: 'اسم الطالب', width: 0 },
+    { title: 'الحالة', width: 190 },
+    ...(options.notesColumn ? [{ title: 'ملاحظات', width: 310 }] : []),
+  ];
+
+  columns[1].width = width - columns.reduce((sum, column) => sum + column.width, 0);
+
+  for (let index = 0; index < pages.length; index += 1) {
+    const page = pages[index];
+    const { group } = page;
+
+    if (index) pdf.addPage();
+
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = '#d3e3da';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(32, 32, canvas.width - 64, canvas.height - 64);
+
+    /* رأس الصفحة */
+    ctx.fillStyle = pale;
+    shape(left, 52, width, 150, 22);
+    ctx.fill();
+
+    ctx.fillStyle = accent;
+    shape(right - 7, 76, 7, 102, 4);
+    ctx.fill();
+
+    const scale = Math.min(112 / logo.naturalWidth, 112 / logo.naturalHeight);
+    const logoWidth = logo.naturalWidth * scale;
+    const logoHeight = logo.naturalHeight * scale;
+
+    ctx.drawImage(
+      logo,
+      right - 142 + (112 - logoWidth) / 2,
+      71 + (112 - logoHeight) / 2,
+      logoWidth,
+      logoHeight
+    );
+
+    text('ثانوية حنان الأهلية للبنين', right - 165, 105, 36, 700, 'right', 640);
+    text(options.title, right - 165, 157, 29, 500, 'right', 640, accent);
+    text(`تاريخ الإصدار: ${today()}`, left + 30, 105, 20, 400, 'left', 330, muted);
+
+    if (page.parts > 1) {
+      text(
+        `الجزء ${number.format(page.part + 1)} من ${number.format(page.parts)}`,
+        left + 30, 155, 21, 700, 'left', 330, '#a0522d'
+      );
+    }
+
+    /* معلومات الشعبة */
+    const gap = 14;
+    const info = [
+      ['الصف', group.grade, 330],
+      ['الشعبة', group.section, 160],
+      ['عدد الطلاب', number.format(group.students.length), 190],
+      ['المرشد', advisorMap.get(group.key) || 'لم يُحدد', width - 330 - 160 - 190 - gap * 3],
+    ];
+
+    let boxRight = right;
+
+    for (const [label, value, boxWidth] of info) {
+      ctx.fillStyle = '#f8fbf9';
+      shape(boxRight - boxWidth, 222, boxWidth, 82, 16);
+      ctx.fill();
+      ctx.strokeStyle = '#d9e7df';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      text(label, boxRight - 18, 246, 17, 400, 'right', boxWidth - 36, muted);
+      text(value, boxRight - 18, 280, 25, 700, 'right', boxWidth - 36);
+
+      boxRight -= boxWidth + gap;
+    }
+
+    /* الجدول */
+    const bottom = tableTop + headerHeight + page.rows.length * page.rowHeight;
+
+    ctx.fillStyle = accent;
+    shape(left, tableTop, width, headerHeight, [14, 14, 0, 0]);
+    ctx.fill();
+
+    let columnRight = right;
+
+    for (const column of columns) {
+      text(
+        column.title, columnRight - column.width / 2, tableTop + headerHeight / 2,
+        22, 700, 'center', column.width - 20, '#fff'
+      );
+      columnRight -= column.width;
+    }
+
+    const size = Math.max(18, Math.min(25, Math.round(page.rowHeight * 0.5)));
+
+    page.rows.forEach((student, rowIndex) => {
+      const y = tableTop + headerHeight + rowIndex * page.rowHeight;
+      const middle = y + page.rowHeight / 2;
+
+      ctx.fillStyle = rowIndex % 2 ? '#f5faf7' : '#fff';
+      ctx.fillRect(left, y, width, page.rowHeight);
+
+      const values = [
+        number.format(page.start + rowIndex + 1),
+        student.full_name,
+        student.enrollment_status || '—',
+        '',
+      ];
+
+      let cellRight = right;
+
+      columns.forEach((column, columnIndex) => {
+        if (columnIndex === 1) {
+          text(values[1], cellRight - 18, middle, size, 500, 'right', column.width - 36);
+        } else if (values[columnIndex]) {
+          text(
+            values[columnIndex], cellRight - column.width / 2, middle,
+            size - 2, columnIndex === 0 ? 700 : 400, 'center', column.width - 20,
+            columnIndex === 0 ? accent : '#4b6357'
+          );
+        }
+
+        cellRight -= column.width;
+      });
+
+      ctx.strokeStyle = '#dfe9e3';
+      ctx.lineWidth = 1;
+      line(left, y + page.rowHeight, right, y + page.rowHeight);
+    });
+
+    ctx.strokeStyle = '#d3e2d9';
+    ctx.lineWidth = 1;
+
+    let divider = right;
+
+    for (const column of columns.slice(0, -1)) {
+      divider -= column.width;
+      line(divider, tableTop + headerHeight, divider, bottom);
+    }
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    shape(left, tableTop, width, bottom - tableTop, [14, 14, 8, 8]);
+    ctx.stroke();
+
+    /* تذييل الصفحة */
+    ctx.strokeStyle = '#d3e3da';
+    ctx.lineWidth = 1.5;
+    line(left, 1660, right, 1660);
+
+    text(`${options.title} — ${group.grade} / ${group.section}`, right, 1690, 18, 400, 'right', 800, muted);
+    text(
+      `صفحة ${number.format(index + 1)} من ${number.format(pages.length)}`,
+      left, 1690, 18, 400, 'left', 260, muted
+    );
+
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, 210, 297);
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+
+  pdf.save(options.fileName);
+
+  return { pages: pages.length, sections: groups.length };
+}
+
+/* تبويب قوائم الطلاب */
+function RosterLists({ students, advisors }) {
+  const [grade, setGrade] = useState('');
+  const [title, setTitle] = useState('قائمة أسماء الطلاب');
+  const [notesColumn, setNotesColumn] = useState(true);
+  const [exporting, setExporting] = useState('');
+  const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
+
+  const ordered = sortRoster(students);
+  const grades = [...new Set(ordered.map(student => student.grade))];
+
+  const groups = [];
+
+  for (const student of ordered) {
+    if (grade && student.grade !== grade) continue;
+
+    const key = classKey(student.grade, student.section);
+    const last = groups[groups.length - 1];
+
+    if (last && last.key === key) last.count += 1;
+    else groups.push({ key, grade: student.grade, section: student.section, count: 1 });
+  }
+
+  const total = groups.reduce((sum, group) => sum + group.count, 0);
+
+  const advisorMap = new Map((advisors || []).map(row => [
+    classKey(row.grade, row.section), row.advisor_name,
+  ]));
+
+  async function download(target) {
+    if (exporting) return;
+
+    if (!title.trim()) {
+      setMessage('اكتب عنوان القائمة.');
+      setFailed(true);
+      return;
+    }
+
+    setExporting(target ? target.key : 'all');
+    setMessage('جارٍ تحميل آخر البيانات…');
+    setFailed(false);
+
+    try {
+      const [roster, freshAdvisors] = await Promise.all([
+        readList('/api/roster'),
+        readList('/api/students/advisors').catch(() => advisors || []),
+      ]);
+
+      const chosen = roster.filter(student => target
+        ? student.grade === target.grade && student.section === target.section
+        : !grade || student.grade === grade
+      );
+
+      const label = target
+        ? `${target.grade}-${target.section}`
+        : grade || 'كل-الصفوف';
+
+      const result = await exportRosterPdf(chosen, freshAdvisors, {
+        title: title.trim(),
+        notesColumn,
+        fileName: `قائمة-الطلاب-${safeFileName(label)}-${today()}.pdf`,
+      });
+
+      setMessage(
+        `تم تنزيل ${number.format(result.sections)} شعبة في ${number.format(result.pages)} صفحة.`
+      );
+    } catch (cause) {
+      setMessage(cause.message);
+      setFailed(true);
+    } finally {
+      setExporting('');
+    }
+  }
+
+  return (
+    <section className="cp-card">
+      <span className="cp-badge">ملفات PDF</span>
+      <h2>قوائم الطلاب</h2>
+      <p className="cp-muted">
+        كل شعبة في صفحة مستقلة، والأسماء مرتبة أبجدياً مع اسم المرشد وعدد الطلاب.
+      </p>
+
+      <div className="cp-filters">
+        <label>
+          عنوان القائمة
+          <input
+            value={title}
+            maxLength={60}
+            disabled={Boolean(exporting)}
+            onChange={event => setTitle(event.target.value)}
+          />
+        </label>
+
+        <label>
+          الصف
+          <select
+            value={grade}
+            disabled={Boolean(exporting)}
+            onChange={event => setGrade(event.target.value)}
+          >
+            <option value="">كل الصفوف</option>
+            {grades.map(value => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <label className="cp-checkbox-label">
+        <input
+          type="checkbox"
+          checked={notesColumn}
+          disabled={Boolean(exporting)}
+          onChange={event => setNotesColumn(event.target.checked)}
+        />
+        إضافة عمود فارغ للملاحظات
+      </label>
+
+      <div className="cp-download-panel cp-roster-panel">
+        <div>
+          <h3>{grade || 'كل الصفوف'}</h3>
+          <p className="cp-muted">
+            {number.format(groups.length)} شعبة · {number.format(total)} طالب
+          </p>
+        </div>
+
+        <div className="cp-actions">
+          <button
+            type="button"
+            disabled={Boolean(exporting) || !groups.length}
+            onClick={() => download()}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M12 15V3" />
+            </svg>
+            {exporting === 'all' ? 'جارٍ تجهيز PDF…' : 'تنزيل كل الشعب PDF'}
+          </button>
+        </div>
+      </div>
+
+      {message && (
+        <p className={failed ? 'cp-error' : 'cp-message'} role={failed ? 'alert' : 'status'}>
+          {message}
+        </p>
+      )}
+
+      <div className="cp-roster-grid">
+        {groups.map((group, index) => (
+          <article className="cp-roster-card" key={group.key} style={{ '--i': index }}>
+            <div className="cp-roster-top">
+              <span className="cp-roster-section">{group.section}</span>
+              <div>
+                <strong>{group.grade}</strong>
+                <small>الشعبة {group.section}</small>
+              </div>
+            </div>
+
+            <dl>
+              <div>
+                <dt>الطلاب</dt>
+                <dd>{number.format(group.count)}</dd>
+              </div>
+              <div>
+                <dt>المرشد</dt>
+                <dd>{advisorMap.get(group.key) || 'لم يُحدد'}</dd>
+              </div>
+            </dl>
+
+            <button
+              type="button"
+              className="cp-quiet"
+              disabled={Boolean(exporting)}
+              onClick={() => download(group)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M12 15V3" />
+              </svg>
+              {exporting === group.key ? 'جارٍ التجهيز…' : 'تنزيل هذه الشعبة'}
+            </button>
+          </article>
+        ))}
+      </div>
+
+      {!groups.length && <p className="cp-muted">لا يوجد طلاب.</p>}
+    </section>
+  );
+}
+
+/* عدّاد يصعد من القيمة السابقة إلى الجديدة */
 function AnimatedNumber({ value }) {
   const [shown, setShown] = useState(0);
   const last = useRef(0);
@@ -2652,6 +3105,12 @@ const tabIcons = {
       <path d="M16 3.13a4 4 0 0 1 0 7.75" />
     </>
   ),
+  lists: (
+    <>
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3 6h.01M3 12h.01M3 18h.01" />
+    </>
+  ),
   reports: (
     <>
       <path d="M3 3v18h18" />
@@ -2682,6 +3141,7 @@ const tabIcons = {
 
 const tabs = [
   ['students', 'إدارة الطلاب'],
+  ['lists', 'قوائم الطلاب'],
   ['reports', 'الإنجاز والتقارير'],
   ['monthly', 'الدرجات والإحصائيات'],
   ['advisors', 'مرشدو الصفوف'],
@@ -2712,6 +3172,7 @@ export default function ComputerPage() {
 
   const [opened, setOpened] = useState({
     students: true,
+    lists: false,
     reports: false,
     monthly: false,
     advisors: false,
@@ -2905,6 +3366,10 @@ export default function ComputerPage() {
 
             <div className="cp-panel" hidden={tab !== 'students'}>
               <StudentManager students={students} refresh={refreshStudents} />
+            </div>
+
+            <div className="cp-panel" hidden={tab !== 'lists'}>
+              {opened.lists && <RosterLists students={students} advisors={advisors} />}
             </div>
 
             <div className="cp-panel" hidden={tab !== 'reports'}>
@@ -3811,6 +4276,120 @@ export default function ComputerPage() {
           border-radius: 6px;
           background: #fff;
           box-shadow: 0 8px 26px #203a4d22;
+        }
+
+        /* ───────── قوائم الطلاب ───────── */
+        .computer-page .cp-roster-panel {
+          grid-template-columns: 1fr auto;
+          align-items: center;
+          border-color: #cfe2d7;
+          background:
+            radial-gradient(circle at 0 0, #d8ebe0, transparent 45%),
+            linear-gradient(120deg, #eff7f2, #fff 70%);
+        }
+
+        .computer-page .cp-roster-panel h3 { color: #163f31; }
+
+        .computer-page button svg {
+          width: 18px;
+          height: 18px;
+          flex-shrink: 0;
+        }
+
+        .computer-page .cp-roster-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+          gap: 12px;
+          margin-top: 16px;
+        }
+
+        .computer-page .cp-roster-card {
+          position: relative;
+          overflow: hidden;
+          display: grid;
+          gap: 12px;
+          padding: 16px;
+          border: 1px solid var(--cp-border);
+          border-radius: 16px;
+          background: linear-gradient(160deg, #fff, #f3f8f5);
+          animation: cp-up .5s var(--cp-ease) both;
+          animation-delay: calc(min(var(--i), 12) * 40ms);
+          transition: transform .25s var(--cp-ease), box-shadow .25s, border-color .25s;
+        }
+
+        .computer-page .cp-roster-card::after {
+          content: '';
+          position: absolute;
+          top: -46px;
+          inset-inline-start: -40px;
+          width: 120px;
+          height: 120px;
+          border-radius: 50%;
+          background: radial-gradient(circle, #2a755922, transparent 70%);
+          pointer-events: none;
+        }
+
+        .computer-page .cp-roster-top {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .computer-page .cp-roster-section {
+          display: grid;
+          place-items: center;
+          width: 48px;
+          height: 48px;
+          flex-shrink: 0;
+          border-radius: 14px;
+          background: linear-gradient(135deg, #2a7559, #163f31);
+          color: #fff;
+          font-size: 20px;
+          font-weight: 700;
+          box-shadow: 0 8px 16px -8px #163f31;
+        }
+
+        .computer-page .cp-roster-top strong { display: block; font-size: 16px; line-height: 1.4; }
+        .computer-page .cp-roster-top small { color: #687c70; font-size: 13px; }
+
+        .computer-page .cp-roster-card dl {
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr);
+          gap: 8px;
+          margin: 0;
+        }
+
+        .computer-page .cp-roster-card dl div {
+          min-width: 0;
+          padding: 7px 11px;
+          border: 1px solid #e3ece7;
+          border-radius: 11px;
+          background: #fff;
+        }
+
+        .computer-page .cp-roster-card dt { color: #687c70; font-size: 12px; }
+
+        .computer-page .cp-roster-card dd {
+          margin: 0;
+          overflow: hidden;
+          font-weight: 600;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+        }
+
+        .computer-page .cp-roster-card button { width: 100%; }
+
+        @media (hover: hover) {
+          .computer-page .cp-roster-card:hover {
+            transform: translateY(-3px);
+            border-color: #b9d3c5;
+            box-shadow: 0 16px 30px -20px #163f3199;
+          }
+        }
+
+        @media (max-width: 650px) {
+          .computer-page .cp-roster-panel { grid-template-columns: 1fr; }
+          .computer-page .cp-roster-panel .cp-actions button { width: 100%; }
         }
 
         /* ───────── التحميل ───────── */
