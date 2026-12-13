@@ -1,3 +1,4 @@
+import { isAdmin } from '../../lib/auth';
 function reply(data, status = 200) {
   return Response.json(data, {
     status,
@@ -8,6 +9,7 @@ function reply(data, status = 200) {
 }
 
 export async function POST(request) {
+  if (!isAdmin(request)) return Response.json({error:"غير مصرح."},{status:403});
   const contentType = request.headers
     .get('content-type')
     ?.split(';')[0]

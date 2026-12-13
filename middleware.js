@@ -1,38 +1,27 @@
 import { NextResponse } from 'next/server';
-
 const cookieName = 'hanan_computer_session';
 const sessionSeconds = 4 * 60 * 60;
 const encoder = new TextEncoder();
-
 async function sign(value, secret) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-
-  const bytes = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, encoder.encode(value)),
-  );
-
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    const key = await crypto.subtle.importKey('raw', encoder.encode(secret), {
+        name: 'HMAC',
+        hash: 'SHA-256'
+    }, false, [
+        'sign'
+    ]);
+    const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(value)));
+    return Array.from(bytes, (byte)=>byte.toString(16).padStart(2, '0')).join('');
 }
-
 function equal(a, b) {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-
-  for (let i = 0; i < a.length; i += 1) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-
-  return mismatch === 0;
+    if (a.length !== b.length) return false;
+    let mismatch = 0;
+    for(let i = 0; i < a.length; i += 1){
+        mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return mismatch === 0;
 }
-
 function loginPage(failed = false) {
-  return new NextResponse(`<!doctype html>
+    return new NextResponse(`<!doctype html>
 <html lang="ar" dir="rtl">
   <head>
     <meta charset="utf-8">
@@ -76,94 +65,80 @@ function loginPage(failed = false) {
     </main>
   </body>
 </html>`, {
-    status: failed ? 401 : 200,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
-  });
+        status: failed ? 401 : 200,
+        headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store'
+        }
+    });
 }
-
 export async function middleware(request) {
-  const password = process.env.COMPUTER_PASSWORD;
-  const secret = process.env.COMPUTER_SESSION_SECRET;
-  const { pathname, protocol } = request.nextUrl;
-  const isApi = pathname.startsWith('/api/');
-  const now = Math.floor(Date.now() / 1000);
-
-  if (!password || !secret || secret.length < 32) {
-    return new NextResponse('إعدادات دخول قسم الحاسبات ناقصة في .env.local.', {
-      status: 503,
-      headers: { 'Cache-Control': 'no-store' },
-    });
-  }
-
-  if (pathname === '/computer' && request.method === 'POST') {
-    const form = await request.formData().catch(() => null);
-    const supplied = form?.get('password');
-
-    if (
-      typeof supplied !== 'string' ||
-      supplied.length > 256 ||
-      !equal(await sign(supplied, secret), await sign(password, secret))
-    ) {
-      return loginPage(true);
+    const password = process.env.COMPUTER_PASSWORD;
+    const secret = process.env.COMPUTER_SESSION_SECRET;
+    const { pathname, protocol } = request.nextUrl;
+    const isApi = pathname.startsWith('/api/');
+    const now = Math.floor(Date.now() / 1000);
+    if (!password || !secret || secret.length < 32) {
+        return new NextResponse('إعدادات دخول قسم الحاسبات ناقصة في .env.local.', {
+            status: 503,
+            headers: {
+                'Cache-Control': 'no-store'
+            }
+        });
     }
-
-    const expires = String(now + sessionSeconds);
-    const signature = await sign(`session:${expires}:${password}`, secret);
-    const response = NextResponse.redirect(new URL('/computer', request.url), 303);
-
-    response.cookies.set(cookieName, `${expires}.${signature}`, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: protocol === 'https:',
-      path: '/',
-      maxAge: sessionSeconds,
-    });
-
-    response.headers.set('Cache-Control', 'no-store');
-    return response;
-  }
-   if (pathname === '/computer/logout' && request.method === 'POST') {
-  const response = NextResponse.redirect(new URL('/', request.url), 303);
-  response.cookies.delete(cookieName);
-  response.headers.set('Cache-Control', 'no-store');
-  return response;
+    if (pathname === '/computer' && request.method === 'POST') {
+        const form = await request.formData().catch(()=>null);
+        const supplied = form?.get('password');
+        if (typeof supplied !== 'string' || supplied.length > 256 || !equal(await sign(supplied, secret), await sign(password, secret))) {
+            return loginPage(true);
+        }
+        const expires = String(now + sessionSeconds);
+        const signature = await sign(`session:${expires}:${password}`, secret);
+        const response = NextResponse.redirect(new URL('/computer', request.url), 303);
+        response.cookies.set(cookieName, `${expires}.${signature}`, {
+            httpOnly: true,
+            sameSite: 'strict',
+            secure: protocol === 'https:',
+            path: '/',
+            maxAge: sessionSeconds
+        });
+        response.cookies.delete('hanan_teacher');
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
+    }
+    if (pathname === '/computer/logout' && request.method === 'POST') {
+        const response = NextResponse.redirect(new URL('/', request.url), 303);
+        response.cookies.delete(cookieName);
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
+    }
+    if (pathname === '/computer' && request.method === 'GET' && request.nextUrl.searchParams.get('unlock') === '1') {
+        const response = loginPage();
+        response.cookies.delete(cookieName);
+        return response;
+    }
+    const token = request.cookies.get(cookieName)?.value ?? '';
+    const match = /^(\d{10})\.([a-f0-9]{64})$/.exec(token);
+    if (match && Number(match[1]) > now && equal(match[2], await sign(`session:${match[1]}:${password}`, secret))) {
+        const response = NextResponse.next();
+        response.headers.set('Cache-Control', 'private, no-store');
+        return response;
+    }
+    if (isApi) {
+        return NextResponse.json({
+            error: 'سجّل الدخول إلى قسم الحاسبات أولاً.'
+        }, {
+            status: 401,
+            headers: {
+                'Cache-Control': 'no-store'
+            }
+        });
+    }
+    return loginPage();
 }
-
-if (
-  pathname === '/computer' &&
-  request.method === 'GET' &&
-  request.nextUrl.searchParams.get('unlock') === '1'
-) {
-  const response = loginPage();
-  response.cookies.delete(cookieName);
-  return response;
-}
-  const token = request.cookies.get(cookieName)?.value ?? '';
-  const match = /^(\d{10})\.([a-f0-9]{64})$/.exec(token);
-
-  if (
-    match &&
-    Number(match[1]) > now &&
-    equal(match[2], await sign(`session:${match[1]}:${password}`, secret))
-  ) {
-    const response = NextResponse.next();
-    response.headers.set('Cache-Control', 'private, no-store');
-    return response;
-  }
-
-  if (isApi) {
-    return NextResponse.json(
-      { error: 'سجّل الدخول إلى قسم الحاسبات أولاً.' },
-      { status: 401, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-
-  return loginPage();
-}
-
 export const config = {
-  matcher: ['/computer/:path*', '/api/students/:path*'],
+    matcher: [
+        '/computer/:path*',
+        '/api/students/:path*'
+    ]
 };

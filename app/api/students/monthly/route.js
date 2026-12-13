@@ -1,3 +1,4 @@
+import { isAdmin } from '../../../lib/auth';
 function reply(data, status = 200) {
   return Response.json(data, {
     status,
@@ -13,6 +14,7 @@ function validMonth(value) {
 }
 
 export async function GET(request) {
+  if (!isAdmin(request)) return Response.json({error:"غير مصرح."},{status:403});
   const month = new URL(request.url).searchParams.get('month');
 
   if (!validMonth(month)) {
@@ -68,6 +70,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  if (!isAdmin(request)) return Response.json({error:"غير مصرح."},{status:403});
   if (request.headers.get('content-type')?.split(';')[0].trim() !==
       'application/json') {
     return reply({ error: 'صيغة الطلب غير مدعومة.' }, 415);

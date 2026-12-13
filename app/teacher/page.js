@@ -1,4 +1,5 @@
 'use client';
+import { useTeacher } from '../components/TeacherGate';
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -36,6 +37,8 @@ async function request(url, options = {}) {
 }
 
 export default function TeacherPage() {
+  const account = useTeacher();
+  const assignedSubjects = account ? subjects.filter(s => account.assignments.some(a => a.subject === s)) : subjects;
   const [students, setStudents] = useState(null);
   const [rosterError, setRosterError] = useState('');
   const [rosterRetry, setRosterRetry] = useState(0);
@@ -56,7 +59,7 @@ export default function TeacherPage() {
     setWeek(
       new Intl.DateTimeFormat('sv-SE', {
         timeZone: 'Asia/Baghdad',
-      }).format(new Date())
+      }).format(new Date()).slice(0, 7)
     );
   }, []);
 
@@ -80,7 +83,7 @@ export default function TeacherPage() {
     return () => controller.abort();
   }, [rosterRetry]);
 
-  const roster = students ?? [];
+  const roster = (students ?? []).filter(student => !account || account.assignments.some(a => (!subject || a.subject === subject) && a.grade === student.grade && a.section === student.section));
 
   const grades = [
     ...new Set(roster.map(student => student.grade)),
@@ -111,7 +114,7 @@ export default function TeacherPage() {
     if (!ready) return;
 
     const controller = new AbortController();
-    const params = new URLSearchParams({ subject, week });
+    const params = new URLSearchParams({ subject, month: week });
 
     request(`/api/ratings?${params}`, {
       signal: controller.signal,
@@ -210,7 +213,7 @@ export default function TeacherPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           subject,
-          week,
+          month: week,
           entries,
         }),
       });
@@ -287,7 +290,7 @@ export default function TeacherPage() {
             <span className="teacher-eyebrow">المتابعة والتقييم</span>
             <h1 id="teacher-title">تقييم الطلاب</h1>
             <p>
-              اختَر المادة والصف والشعبة والأسبوع حتى تظهر قائمة الطلاب.
+              اختَر المادة والصف والشعبة والشهر حتى تظهر قائمة الطلاب.
             </p>
           </div>
 
@@ -339,11 +342,11 @@ export default function TeacherPage() {
                 disabled={saving}
                 onChange={event => {
                   const value = event.target.value;
-                  changeSelection(() => setSubject(value));
+                  changeSelection(() => { setSubject(value); setGrade(''); setSection(''); });
                 }}
               >
                 <option value="">اختر المادة</option>
-                {subjects.map(name => (
+                {assignedSubjects.map(name => (
                   <option key={name}>{name}</option>
                 ))}
               </select>
@@ -388,9 +391,9 @@ export default function TeacherPage() {
             </label>
 
             <label>
-              الأسبوع المنتهي في
+              شهر التقييم
               <input
-                type="date"
+                type="month"
                 dir="ltr"
                 value={week}
                 disabled={saving}
@@ -490,7 +493,7 @@ export default function TeacherPage() {
                           >
                             <option value="">غير مقيّم</option>
                             {levels.map(level => (
-                              <option key={level}>{level}</option>
+                              <option key={level} value={level}>{level === 'يحتاج متابعة' ? 'ضعيف' : level}</option>
                             ))}
                           </select>
                         </td>

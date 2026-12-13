@@ -1,3 +1,4 @@
+import { protect } from '../../lib/auth';
 const subjects = [
   'التربية الإسلامية',
   'اللغة العربية',
@@ -38,7 +39,7 @@ function connection() {
   };
 }
 
-export async function GET(request) {
+async function rawGET(request) {
   const params = new URL(request.url).searchParams;
   const month = params.get('month');
   const subject = params.get('subject');
@@ -99,7 +100,7 @@ export async function GET(request) {
   }
 }
 
-export async function POST(request) {
+async function rawPOST(request) {
   if (request.headers.get('content-type')?.split(';')[0].trim() !==
       'application/json') {
     return reply({ error: 'صيغة الطلب غير مدعومة.' }, 415);
@@ -177,3 +178,5 @@ export async function POST(request) {
     return reply({ error: 'تعذّر الاتصال بـ Supabase.' }, 502);
   }
 }
+export const GET = protect(rawGET, 'grades');
+export const POST = protect(rawPOST, 'grades');

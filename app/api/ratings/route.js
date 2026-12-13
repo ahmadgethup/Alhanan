@@ -1,3 +1,4 @@
+import { protect } from '../../lib/auth';
 const subjects = [
   'التربية الإسلامية', 'اللغة العربية', 'اللغة الإنجليزية',
   'الرياضيات', 'الأحياء', 'الكيمياء', 'الفيزياء',
@@ -13,7 +14,7 @@ function reply(data, status = 200) {
   });
 }
 
-function validWeek(value) {
+function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
   }
@@ -36,8 +37,11 @@ async function handle(request, saving) {
       ? await request.json().catch(() => null)
       : Object.fromEntries(new URL(request.url).searchParams);
 
-    if (!validWeek(input?.week)) {
-      return reply({ error: 'اختَر تاريخ أسبوع صحيح.' }, 400);
+    const period = input?.month ?? input?.week;
+    const monthly = typeof period === 'string' && /^\d{4}-\d{2}$/.test(period);
+    const periodDate = monthly ? `${period}-01` : period;
+    if ((input?.month !== undefined && !monthly) || !validDate(periodDate)) {
+      return reply({ error: 'اختَر شهر تقييم صحيح.' }, 400);
     }
 
     const url = new URL('/rest/v1/hanan_ratings', base);
@@ -48,7 +52,7 @@ async function handle(request, saving) {
     };
 
     if (saving) {
-      const { subject, week, entries } = input;
+      const { subject, entries } = input;
 
       if (
         !subjects.includes(subject) ||
@@ -78,7 +82,7 @@ async function handle(request, saving) {
         body: JSON.stringify(entries.map(row => ({
           student_id: row.id,
           subject,
-          week_end: week,
+          week_end: periodDate,
           rating: row.rating,
         }))),
       });
@@ -93,10 +97,17 @@ async function handle(request, saving) {
       return reply({ saved: entries.length });
     }
 
-    url.searchParams.set('select', 'student_id,subject,rating');
-    url.searchParams.set('week_end', `eq.${input.week}`);
-    url.searchParams.set('rating', 'not.is.null');
-    url.searchParams.set('order', 'student_id.asc,subject.asc');
+    url.searchParams.set('select', monthly ? 'student_id,subject,rating,week_end' : 'student_id,subject,rating');
+    if (monthly) {
+      const next = new Date(`${periodDate}T00:00:00Z`);
+      next.setUTCMonth(next.getUTCMonth() + 1);
+      url.searchParams.append('week_end', `gte.${periodDate}`);
+      url.searchParams.append('week_end', `lt.${next.toISOString().slice(0, 10)}`);
+    } else {
+      url.searchParams.set('week_end', `eq.${periodDate}`);
+      url.searchParams.set('rating', 'not.is.null');
+    }
+    url.searchParams.set('order', monthly ? 'student_id.asc,subject.asc,week_end.desc' : 'student_id.asc,subject.asc');
     url.searchParams.set('limit', '100');
 
     if (input.subject) {
@@ -123,18 +134,26 @@ async function handle(request, saving) {
       const batch = await result.json();
       rows.push(...batch);
 
-      if (batch.length < 100) return reply(rows);
+      if (batch.length < 100) {
+        if (!monthly) return reply(rows);
+        const selected = new Map();
+        for (const row of rows) {
+          const id = `${row.student_id}:${row.subject}`;
+          if (!selected.has(id) || row.week_end === periodDate) selected.set(id, row);
+        }
+        return reply([...selected.values()].filter(row => row.rating !== null).map(({ student_id, subject, rating }) => ({ student_id, subject, rating })));
+      }
     }
   } catch {
     return reply({ error: 'تعذّر الاتصال بـ Supabase. حاول مرة ثانية.' }, 502);
   }
 }
 
-export function GET(request) {
+function rawGET(request) {
   return handle(request, false);
 }
 
-export function POST(request) {
+function rawPOST(request) {
   const contentType = request.headers.get('content-type')?.split(';')[0].trim();
 
   if (contentType !== 'application/json') {
@@ -143,3 +162,5 @@ export function POST(request) {
 
   return handle(request, true);
 }
+export const GET = protect(rawGET, 'ratings');
+export const POST = protect(rawPOST, 'ratings');

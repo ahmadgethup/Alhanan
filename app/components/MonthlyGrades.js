@@ -1,4 +1,5 @@
 'use client';
+import { useTeacher } from './TeacherGate';
 
 import { useEffect, useState } from 'react';
 
@@ -433,6 +434,8 @@ async function exportMonthlyCards(students, grades, notes, month) {
 
 export default function MonthlyGrades({ mode = 'teacher' }) {
   const admin = mode === 'computer';
+  const account = useTeacher();
+  const assignedSubjects = account ? subjects.filter(s => account.assignments.some(a => a.subject === s)) : subjects;
 
   const [students, setStudents] = useState(null);
   const [rosterError, setRosterError] = useState('');
@@ -549,7 +552,7 @@ export default function MonthlyGrades({ mode = 'teacher' }) {
     update();
   }
 
-  const roster = students ?? [];
+  const roster = (students ?? []).filter(student => !account || account.assignments.some(a => (!subject || a.subject === subject) && a.grade === student.grade && a.section === student.section));
   const grades = [...new Set(roster.map(student => student.grade))];
 
   const sections = [...new Set(
@@ -798,11 +801,11 @@ export default function MonthlyGrades({ mode = 'teacher' }) {
               disabled={busy}
               onChange={event => {
                 const value = event.target.value;
-                changeFilter(() => setSubject(value));
+                changeFilter(() => { setSubject(value); setGrade(''); setSection(''); });
               }}
             >
               <option value="">اختر المادة</option>
-              {subjects.map(name => <option key={name}>{name}</option>)}
+              {assignedSubjects.map(name => <option key={name}>{name}</option>)}
             </select>
           </label>
         )}

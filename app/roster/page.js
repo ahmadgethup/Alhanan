@@ -1,4 +1,5 @@
 'use client';
+import { useTeacher } from '../components/TeacherGate';
 
 import { useEffect, useState } from 'react';
 
@@ -28,6 +29,8 @@ async function request(url, options) {
 }
 
 export default function TeacherPage() {
+  const account = useTeacher();
+  const assignedSubjects = account ? subjects.filter(s => account.assignments.some(a => a.subject === s)) : subjects;
   const [students, setStudents] = useState(null);
   const [rosterError, setRosterError] = useState('');
   const [subject, setSubject] = useState('');
@@ -43,14 +46,14 @@ export default function TeacherPage() {
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    const today = new Intl.DateTimeFormat('en-CA', {
+    const today = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Asia/Baghdad',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
     }).format(new Date());
 
-    setWeek(today);
+    setWeek(today.slice(0, 7));
 
     const controller = new AbortController();
 
@@ -63,7 +66,7 @@ export default function TeacherPage() {
     return () => controller.abort();
   }, []);
 
-  const roster = students ?? [];
+  const roster = (students ?? []).filter(student => !account || account.assignments.some(a => (!subject || a.subject === subject) && a.grade === student.grade && a.section === student.section));
   const grades = [...new Set(roster.map(student => student.grade))];
   const sections = [
     ...new Set(
@@ -87,7 +90,7 @@ export default function TeacherPage() {
     if (!subject || !week || !ids) return;
 
     const controller = new AbortController();
-    const query = new URLSearchParams({ subject, week, ids });
+    const query = new URLSearchParams({ subject, month: week, ids });
 
     request(`/api/ratings?${query}`, { signal: controller.signal })
       .then(rows => {
@@ -128,7 +131,7 @@ export default function TeacherPage() {
       await request('/api/ratings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subject, week, entries }),
+        body: JSON.stringify({ subject, month: week, entries }),
       });
 
       setRatings(previous => ({ ...previous, ...changes }));
@@ -158,10 +161,10 @@ export default function TeacherPage() {
               <select disabled={saving} value={subject}
                 onChange={event => {
                   const value = event.target.value;
-                  changeSelection(() => setSubject(value));
+                  changeSelection(() => { setSubject(value); setGrade(''); setSection(''); });
                 }}>
                 <option value="">اختر المادة</option>
-                {subjects.map(name => <option key={name}>{name}</option>)}
+                {assignedSubjects.map(name => <option key={name}>{name}</option>)}
               </select>
             </label>
 
@@ -193,8 +196,8 @@ export default function TeacherPage() {
             </label>
 
             <label>
-              الأسبوع المنتهي في
-              <input type="date" disabled={saving} value={week}
+              شهر التقييم
+              <input type="month" disabled={saving} value={week}
                 onChange={event => {
                   const value = event.target.value;
                   changeSelection(() => setWeek(value));
@@ -245,7 +248,7 @@ export default function TeacherPage() {
                             }}
                           >
                             <option value="">بدون تقييم</option>
-                            {levels.map(level => <option key={level}>{level}</option>)}
+                            {levels.map(level => <option key={level} value={level}>{level === 'يحتاج متابعة' ? 'ضعيف' : level}</option>)}
                           </select>
                         </td>
                       </tr>

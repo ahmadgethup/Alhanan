@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import TeacherManager from '../components/TeacherManager';
 import { useEffect, useRef, useState } from 'react';
 
 const subjects = [
@@ -1394,7 +1395,7 @@ async function exportBook(students, options) {
 
   if (!ordered.length) throw new Error('لا يوجد طلاب لتنزيل بطاقاتهم.');
 
-  const examName = monthly ? askExamName() : '';
+  const examName = options.examName || askExamName();
   const { jsPDF, logo } = await loadPdfAssets();
 
   const pdf = new jsPDF({
@@ -1416,7 +1417,7 @@ async function exportBook(students, options) {
   ]));
 
   const ratings = new Map((options.ratings || []).map(row => [
-    scoreKey(row.student_id, row.subject), row.rating,
+    scoreKey(row.student_id, row.subject), row.rating === 'يحتاج متابعة' ? 'ضعيف' : row.rating,
   ]));
 
   const notes = new Map((options.notes || []).map(row => [
@@ -1537,13 +1538,13 @@ async function exportBook(students, options) {
     );
 
     text('ثانوية حنان الأهلية للبنين', 800, top + 65, 39, true, 'center', 1000);
-    text(monthly ? 'بطاقة الدرجات الشهرية' : 'تقرير متابعة الطالب الأسبوعي', 800, top + 122, 32, false, 'center');
+    text(monthly ? 'بطاقة الدرجات الشهرية' : 'تقييم الطالب الشهري', 800, top + 122, 32, false, 'center');
 
     line(650, top + 158, 950, top + 158);
 
     text(`اسم الطالب: ${student.full_name}`, right - 30, top + 208, 27, true, 'right', 630);
     text(`الصف والشعبة: ${student.grade} / ${student.section}`, 850, top + 208, 24, false, 'right', 440);
-    text(monthly ? examName : `الأسبوع: ${options.week}`, 390, top + 208, 24, false, 'right', 285);
+    text(examName, 390, top + 208, 24, false, 'right', 285);
 
     const tableX = 110;
     const tableRight = monthly ? 925 : 1490;
@@ -1621,12 +1622,14 @@ async function exportBook(students, options) {
       text('ولي الأمر', 1490, top + 965, 26, true);
       line(1010, top + 965, 1355, top + 965);
 
-      text('مدير المدرسة', 895, top + 910, 26, true);
-      line(140, top + 910, 700, top + 910);
+      text('مدير المدرسة: جودت صالح طالب', 895, top + 910, 26, true);
+    
     } else {
       text('الملاحظات:', 1490, top + 872, 26);
-      text('مدير المدرسة', 1490, top + 950, 26, true);
-      line(920, top + 950, 1300, top + 950);
+      const advisor = advisors.get(classKey(student.grade, student.section));
+      text(`المرشد: ${advisor || 'لم يُحدد'}`, 1490, top + 910, 26, true, 'right', 650);
+      text('مدير المدرسة: جودت صالح طالب', 1490, top + 950, 26, true);
+     
       text('ولي الأمر', 700, top + 950, 26, true);
       line(140, top + 950, 550, top + 950);
     }
@@ -1655,7 +1658,7 @@ async function exportBook(students, options) {
   pdf.save(
     monthly
       ? `بطاقات-${safeFileName(examName)}-${options.month}.pdf`
-      : `hanan-weekly-reports-${options.week}.pdf`
+      : `تقييمات-${safeFileName(examName)}-${options.week}.pdf`
   );
 }
 
@@ -2013,8 +2016,8 @@ function AdvisorManager({ students, advisors, onSaved }) {
   );
 }
 
-/* التقييمات الأسبوعية */
-function WeeklyReports({ students }) {
+/* التقييمات الشهرية */
+function MonthlyRatingReports({ students }) {
   const [date, setDate] = useState('');
   const [query, setQuery] = useState(null);
   const [ratings, setRatings] = useState(null);
@@ -2023,7 +2026,7 @@ function WeeklyReports({ students }) {
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    const week = today();
+    const week = today().slice(0, 7);
     setDate(week);
     setQuery({ week });
   }, []);
@@ -2034,7 +2037,7 @@ function WeeklyReports({ students }) {
     const controller = new AbortController();
 
     readList(
-      `/api/ratings?${new URLSearchParams({ week: query.week })}`,
+      `/api/ratings?${new URLSearchParams({ month: query.week })}`,
       controller.signal
     ).then(rows => {
       if (!controller.signal.aborted) setRatings(rows);
@@ -2086,16 +2089,20 @@ function WeeklyReports({ students }) {
     setMessage('');
 
     try {
-      const fresh = await readList(
-        `/api/ratings?${new URLSearchParams({ week: query.week })}`
-      );
+      const examName = askExamName();
+      const [fresh, freshAdvisors] = await Promise.all([
+        readList(`/api/ratings?${new URLSearchParams({ month: query.week })}`),
+        readList('/api/students/advisors'),
+      ]);
 
       setRatings(fresh);
 
       await exportBook(students, {
-        kind: 'weekly',
+        kind: 'rating',
         week: query.week,
         ratings: fresh,
+        advisors: freshAdvisors,
+        examName,
       });
 
       setMessage(`تم تجهيز ${Math.ceil(students.length / 2)} صفحة.`);
@@ -2108,7 +2115,7 @@ function WeeklyReports({ students }) {
 
   return (
     <section className="cp-card">
-      <h2>الإنجاز والتقارير الأسبوعية</h2>
+      <h2>الإنجاز والتقارير الشهرية</h2>
 
       <form className="cp-inline" onSubmit={event => {
         event.preventDefault();
@@ -2119,8 +2126,8 @@ function WeeklyReports({ students }) {
         setQuery({ week: date });
       }}>
         <label>
-          الأسبوع المنتهي في
-          <input type="date" dir="ltr" required disabled={exporting} value={date} onChange={event => setDate(event.target.value)} />
+          شهر التقييمات المحفوظة
+          <input type="month" dir="ltr" required disabled={exporting} value={date} onChange={event => setDate(event.target.value)} />
         </label>
         <button type="submit" disabled={!date || exporting}>عرض الإنجاز</button>
       </form>
@@ -2692,7 +2699,7 @@ export default function ComputerPage() {
             <img src="/hanan-logo-new.png" alt="" width={54} height={46} />
             <strong>ثانوية حنان الأهلية للبنين</strong>
           </div>
-          <Link href="/" className="cp-back">العودة إلى حنان ←</Link>
+          <form action="/computer/logout" method="post"><button className="cp-quiet" type="submit">تسجيل الخروج ←</button></form>
         </header>
 
         <div className="cp-intro">
@@ -2707,6 +2714,7 @@ export default function ComputerPage() {
             ['reports', 'الإنجاز والتقارير'],
             ['monthly', 'الدرجات والإحصائيات'],
             ['advisors', 'مرشدو الصفوف'],
+            ['teachers', 'إدارة المعلمين'],
           ].map(([value, label]) => (
             <button
               type="button"
@@ -2733,12 +2741,13 @@ export default function ComputerPage() {
 
         {students && (
           <>
+            <div hidden={tab !== 'teachers'}>{opened.teachers && <TeacherManager students={students} />}</div>
             <div hidden={tab !== 'students'}>
               <StudentManager students={students} refresh={refreshStudents} />
             </div>
 
             <div hidden={tab !== 'reports'}>
-              {opened.reports && <WeeklyReports students={students} />}
+              {opened.reports && <MonthlyRatingReports students={students} />}
             </div>
 
             <div hidden={tab !== 'monthly'}>

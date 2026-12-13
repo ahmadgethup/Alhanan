@@ -1,4 +1,5 @@
-export async function GET() {
+import { protect } from '../../lib/auth';
+async function rawGET() {
   const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
 
@@ -53,3 +54,4 @@ export async function GET() {
     );
   }
 }
+export const GET = protect(rawGET, 'roster');

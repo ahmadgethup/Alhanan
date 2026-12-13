@@ -1,3 +1,4 @@
+import { isAdmin } from '../../../lib/auth';
 function reply(data, status = 200) {
   return Response.json(data, {
     status,
@@ -17,7 +18,8 @@ function connection() {
   };
 }
 
-export async function GET() {
+export async function GET(request) {
+  if (!isAdmin(request)) return Response.json({error:"غير مصرح."},{status:403});
   if (
     !process.env.NEXT_PUBLIC_SUPABASE_URL ||
     !process.env.SUPABASE_SECRET_KEY
@@ -67,6 +69,7 @@ export async function GET() {
 }
 
 export async function POST(request) {
+  if (!isAdmin(request)) return Response.json({error:"غير مصرح."},{status:403});
   if (
     request.headers.get('content-type')?.split(';')[0].trim() !==
     'application/json'
