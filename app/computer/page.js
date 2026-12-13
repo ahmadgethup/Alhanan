@@ -2610,9 +2610,8 @@ function MonthlyCards({ students, advisors, onAdvisorsLoaded }) {
 }
 
 /* الشاشة الرئيسية */
-/* الشاشة الرئيسية */
 
-/* عدّاد يصعد من القيمة السابقة إلى الجديدة */
+
 /* الشاشة الرئيسية */
 
 /* قائمة الطلاب PDF: كل شعبة في صفحة مستقلة، والأسماء مرتبة أبجدياً */
@@ -3065,6 +3064,349 @@ function RosterLists({ students, advisors }) {
   );
 }
 
+/* الكتب الرسمية: يُملأ قالب الوورد الأصلي نفسه، فيبقى الخط والتنسيق مطابقاً تماماً */
+const letterTypes = [
+  {
+    id: 'taeed',
+    title: 'تأييد استمرار بالدوام',
+    template: '/templates/taeed.docx',
+    subject: 'تأييد',
+    to: '',
+    year: true,
+    recipients: ['دائرة الوقف السني', 'شركة نفط الشمال', 'مديرية تربية كركوك', 'معهد تقنيات الصيدلة / كركوك'],
+    preview: shown => (
+      <>
+        <p className="cp-letter-greet">تحية طيبة:</p>
+        <p>نؤيد لكم بأن الطالب({shown('NAME')}) احد طلاب ثانويتنا و</p>
+        <p className="cp-letter-gap"> مستمر بالدوام في الصف({shown('GRADE')})</p>
+        <p className="cp-letter-gap"> للعام الدراسي ({shown('YEAR')}) وبناءً على طلب ذويه زود بهذا التأييد مع التقدير</p>
+      </>
+    ),
+  },
+  {
+    id: 'fahs',
+    title: 'كتاب فحص طالب (الصحة)',
+    template: '/templates/fahs.docx',
+    subject: 'فحص الطالب',
+    to: 'مركز الصحي التأخي',
+    year: false,
+    recipients: ['مركز الصحي التأخي', 'دائرة صحة كركوك', 'مستشفى كركوك العام'],
+    preview: shown => (
+      <>
+        <p className="cp-letter-body">
+          يرجى فحص و معالجة الطالب( {shown('NAME')} ) في الصف ( {shown('GRADE')} ) وتشخيص حالته الصحية.
+        </p>
+        <p className="cp-letter-close">مع الشكر و التقدير</p>
+      </>
+    ),
+  },
+  {
+    id: 'qubool',
+    title: 'ورقة قبول',
+    template: '/templates/qubool.docx',
+    subject: 'ورقة قبول',
+    to: '',
+    year: true,
+    recipients: ['مديرية تربية كركوك', 'المديرية العامة لتربية محافظة كركوك'],
+    preview: shown => (
+      <>
+        <p className="cp-letter-body cp-letter-tall">
+          لا مانع لدينا من قبول الطالب ({shown('NAME')}) في الصف ({shown('GRADE')}) للسنة الدراسية ({shown('YEAR')}) نرجو منكم اجراء اللازم.
+        </p>
+        <p className="cp-letter-close">مع الشكر والتقدير</p>
+      </>
+    ),
+  },
+];
+
+function arabicDigits(value) {
+  return String(value).replace(/\d/g, digit => '٠١٢٣٤٥٦٧٨٩'[digit]);
+}
+
+function academicYear() {
+  const [year, month] = today().split('-').map(Number);
+  const start = month >= 9 ? year : year - 1;
+  return arabicDigits(`${start}-${start + 1}`);
+}
+
+function todayLetterDate() {
+  const [year, month, day] = today().split('-').map(Number);
+  return `${day}/${month}/${year}`;
+}
+
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function createOfficialLetter(template, values) {
+  const [{ default: JSZip }, response] = await Promise.all([
+    import('jszip'),
+    fetch(template, { cache: 'no-store' }),
+  ]);
+
+  if (!response.ok) {
+    throw new Error(`تعذّر تحميل قالب الكتاب. ضع ملف ${template.split('/').pop()} داخل public/templates.`);
+  }
+
+  const zip = await JSZip.loadAsync(await response.arrayBuffer());
+  const file = zip.file('word/document.xml');
+  if (!file) throw new Error('ملف القالب غير صالح.');
+
+  let xml = await file.async('string');
+
+  for (const [key, value] of Object.entries(values)) {
+    let text = escapeXml(value.trim());
+    // شرطة العام الدراسي لا تنكسر بين سطرين
+    if (key === 'YEAR') text = text.split('-').join('</w:t><w:noBreakHyphen/><w:t xml:space="preserve">');
+    xml = xml.split(`[[${key}]]`).join(text);
+  }
+
+  if (/\[\[[A-Z]+\]\]/.test(xml)) {
+    throw new Error('القالب يحتوي حقولاً لم تُملأ.');
+  }
+
+  zip.file('word/document.xml', xml);
+
+  return zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+}
+
+function OfficialLetters({ students }) {
+  const [type, setType] = useState(letterTypes[0].id);
+  const [search, setSearch] = useState('');
+  const [studentId, setStudentId] = useState('');
+  const [values, setValues] = useState(() => ({
+    TO: letterTypes[0].to,
+    SUBJECT: letterTypes[0].subject,
+    NAME: '',
+    GRADE: '',
+    YEAR: academicYear(),
+    NUMBER: '',
+    DATE: '',
+  }));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
+
+  const letter = letterTypes.find(item => item.id === type) || letterTypes[0];
+
+  const matches = [...students]
+    .filter(student => student.full_name.includes(search.trim()))
+    .sort(compareNames)
+    .slice(0, 200);
+
+  function update(field, value) {
+    setMessage('');
+    setValues(previous => ({ ...previous, [field]: value }));
+  }
+
+  // عند تغيير نوع الكتاب: يتغير الموضوع، والجهة إذا لم يكتبها المستخدم بنفسه
+  function changeType(id) {
+    const next = letterTypes.find(item => item.id === id) || letterTypes[0];
+    setType(next.id);
+    setMessage('');
+    setValues(previous => ({
+      ...previous,
+      SUBJECT: next.subject,
+      TO: !previous.TO.trim() || previous.TO === letter.to ? next.to : previous.TO,
+    }));
+  }
+
+  function pick(id) {
+    setStudentId(id);
+    const student = students.find(row => String(row.id) === id);
+    if (!student) return;
+
+    setMessage('');
+    setValues(previous => ({
+      ...previous,
+      NAME: student.full_name.trim(),
+      GRADE: student.grade.trim(),
+    }));
+  }
+
+  async function download(event) {
+    event.preventDefault();
+    if (busy) return;
+
+    setBusy(true);
+    setMessage('');
+    setFailed(false);
+
+    try {
+      if (!values.TO.trim()) throw new Error('اكتب الجهة المرسل إليها الكتاب.');
+      if (!values.NAME.trim()) throw new Error('اختر الطالب أو اكتب اسمه.');
+      if (!values.GRADE.trim()) throw new Error('اكتب صف الطالب.');
+      if (letter.year && !values.YEAR.trim()) throw new Error('اكتب العام الدراسي.');
+
+      const blob = await createOfficialLetter(letter.template, values);
+
+      downloadBlob(blob, `${safeFileName(values.SUBJECT || 'كتاب')}-${safeFileName(values.NAME)}.docx`);
+      setMessage('تم تنزيل الكتاب. افتحه في Word واطبعه كما هو.');
+    } catch (cause) {
+      setMessage(cause.message);
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const shown = key => values[key].trim() || ' ';
+
+  return (
+    <section className="cp-card">
+      <span className="cp-badge">ملفات Word</span>
+      <h2>الكتب الرسمية</h2>
+      <p className="cp-muted">
+        يُملأ قالب الكتاب الأصلي نفسه، فيخرج الملف بنفس الخط والإطار والشعار دون أي تغيير.
+      </p>
+
+      <div className="cp-letter-layout">
+        <form className="cp-letter-form" onSubmit={download}>
+          <label>
+            نوع الكتاب
+            <select value={type} disabled={busy} onChange={event => changeType(event.target.value)}>
+              {letterTypes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+
+          <div className="cp-letter-student">
+            <label>
+              البحث عن طالب
+              <input
+                type="search"
+                value={search}
+                disabled={busy}
+                placeholder="اكتب جزءاً من الاسم"
+                onChange={event => setSearch(event.target.value)}
+              />
+            </label>
+
+            <label>
+              الطالب
+              <select value={studentId} disabled={busy} onChange={event => pick(event.target.value)}>
+                <option value="">اختر الطالب ({number.format(matches.length)})</option>
+                {matches.map(student => (
+                  <option key={student.id} value={String(student.id)}>
+                    {student.full_name} — {student.grade} / {student.section}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="cp-filters">
+            <label>
+              اسم الطالب في الكتاب
+              <input value={values.NAME} maxLength={120} disabled={busy} onChange={event => update('NAME', event.target.value)} />
+            </label>
+
+            <label>
+              الصف
+              <input value={values.GRADE} maxLength={60} disabled={busy} onChange={event => update('GRADE', event.target.value)} />
+            </label>
+          </div>
+
+          <label>
+            الى (الجهة)
+            <input
+              list="cp-letter-recipients"
+              value={values.TO}
+              maxLength={120}
+              disabled={busy}
+              placeholder={`مثال: ${letter.recipients[0]}`}
+              onChange={event => update('TO', event.target.value)}
+            />
+            <datalist id="cp-letter-recipients">
+              {letter.recipients.map(value => <option key={value} value={value} />)}
+            </datalist>
+          </label>
+
+          <div className="cp-filters">
+            <label>
+              الموضوع (م/)
+              <input value={values.SUBJECT} maxLength={60} disabled={busy} onChange={event => update('SUBJECT', event.target.value)} />
+            </label>
+
+            {letter.year && (
+              <label>
+                العام الدراسي
+                <input value={values.YEAR} maxLength={30} disabled={busy} onChange={event => update('YEAR', event.target.value)} />
+              </label>
+            )}
+          </div>
+
+          <div className="cp-filters">
+            <label>
+              العدد (اختياري)
+              <input value={values.NUMBER} maxLength={30} disabled={busy} onChange={event => update('NUMBER', event.target.value)} />
+            </label>
+
+            <label>
+              التاريخ (اختياري)
+              <span className="cp-letter-date">
+                <input value={values.DATE} maxLength={30} disabled={busy} onChange={event => update('DATE', event.target.value)} />
+                <button type="button" className="cp-quiet" disabled={busy} onClick={() => update('DATE', todayLetterDate())}>
+                  اليوم
+                </button>
+              </span>
+            </label>
+          </div>
+
+          {message && (
+            <p className={failed ? 'cp-error' : 'cp-message'} role={failed ? 'alert' : 'status'}>
+              {message}
+            </p>
+          )}
+
+          <button type="submit" className="cp-letter-download" disabled={busy}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M12 15V3" />
+            </svg>
+            {busy ? 'جارٍ تجهيز الكتاب…' : 'تنزيل الكتاب (Word)'}
+          </button>
+        </form>
+
+        <figure className="cp-letter-preview">
+          <figcaption>معاينة سريعة — الملف المنزّل هو القالب الأصلي بنفس تنسيقه</figcaption>
+          <div className="cp-letter-page" aria-hidden="true">
+            <div className="cp-letter-head">
+              <div className="cp-letter-org">
+                <span>إدارة</span>
+                <span>ثانوية الحنان</span>
+                <span>الاهلية</span>
+              </div>
+              <img src="/hanan-logo-new.png" alt="" />
+              <div className="cp-letter-meta">
+                <span>العدد : {values.NUMBER}</span>
+                <span>التاريخ: {values.DATE}</span>
+              </div>
+            </div>
+
+            <p className="cp-letter-center">الى/ {shown('TO')}</p>
+            <p className="cp-letter-center">م/{shown('SUBJECT')}</p>
+            {letter.preview(shown)}
+
+            <div className="cp-letter-sign">
+              <small>المدير</small>
+              <strong>جودت صالح طالب</strong>
+            </div>
+          </div>
+        </figure>
+      </div>
+    </section>
+  );
+}
+
 /* عدّاد يصعد من القيمة السابقة إلى الجديدة */
 function AnimatedNumber({ value }) {
   const [shown, setShown] = useState(0);
@@ -3111,6 +3453,13 @@ const tabIcons = {
       <path d="M3 6h.01M3 12h.01M3 18h.01" />
     </>
   ),
+  letters: (
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6" />
+      <path d="M8 13h8M8 17h5" />
+    </>
+  ),
   reports: (
     <>
       <path d="M3 3v18h18" />
@@ -3142,6 +3491,7 @@ const tabIcons = {
 const tabs = [
   ['students', 'إدارة الطلاب'],
   ['lists', 'قوائم الطلاب'],
+  ['letters', 'الكتب الرسمية'],
   ['reports', 'الإنجاز والتقارير'],
   ['monthly', 'الدرجات والإحصائيات'],
   ['advisors', 'مرشدو الصفوف'],
@@ -3173,6 +3523,7 @@ export default function ComputerPage() {
   const [opened, setOpened] = useState({
     students: true,
     lists: false,
+    letters: false,
     reports: false,
     monthly: false,
     advisors: false,
@@ -3370,6 +3721,10 @@ export default function ComputerPage() {
 
             <div className="cp-panel" hidden={tab !== 'lists'}>
               {opened.lists && <RosterLists students={students} advisors={advisors} />}
+            </div>
+
+            <div className="cp-panel" hidden={tab !== 'letters'}>
+              {opened.letters && <OfficialLetters students={students} />}
             </div>
 
             <div className="cp-panel" hidden={tab !== 'reports'}>
@@ -4390,6 +4745,120 @@ export default function ComputerPage() {
         @media (max-width: 650px) {
           .computer-page .cp-roster-panel { grid-template-columns: 1fr; }
           .computer-page .cp-roster-panel .cp-actions button { width: 100%; }
+        }
+
+        /* ───────── الكتب الرسمية ───────── */
+        .computer-page .cp-letter-layout {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(280px, 460px);
+          align-items: start;
+          gap: clamp(16px, 3vw, 32px);
+          margin-top: 18px;
+        }
+
+        .computer-page .cp-letter-form {
+          display: grid;
+          gap: 14px;
+          min-width: 0;
+        }
+
+        .computer-page .cp-letter-form .cp-filters { margin: 0; }
+
+        .computer-page .cp-letter-student {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+          gap: 14px;
+          padding: 14px;
+          border: 1px dashed #c9dcd1;
+          border-radius: 14px;
+          background: #f6faf8;
+        }
+
+        .computer-page .cp-letter-date {
+          display: flex;
+          gap: 8px;
+        }
+
+        .computer-page .cp-letter-date button { flex-shrink: 0; min-height: 44px; }
+
+        .computer-page button.cp-letter-download {
+          min-height: 52px;
+          font-size: 16px;
+        }
+
+        .computer-page .cp-letter-preview {
+          position: sticky;
+          top: 84px;
+          margin: 0;
+          animation: cp-up .5s .1s var(--cp-ease) both;
+        }
+
+        .computer-page .cp-letter-preview figcaption {
+          margin-bottom: 8px;
+          color: #687c70;
+          font-size: 12.5px;
+          text-align: center;
+        }
+
+        .computer-page .cp-letter-page {
+          container-type: inline-size;
+          aspect-ratio: 210 / 297;
+          padding: 5.5cqw 5cqw;
+          border: .6cqw solid #4f81bd;
+          border-radius: 4px;
+          background: #fff;
+          color: #000;
+          font-family: Arial, Tahoma, sans-serif;
+          font-weight: 700;
+          box-shadow: 0 20px 40px -24px #192e2780, 0 0 0 1px #e2e9e5;
+          overflow: hidden;
+        }
+
+        .computer-page .cp-letter-page p { margin: 0; font-size: 4cqw; line-height: 1.15; }
+
+        .computer-page .cp-letter-head {
+          display: grid;
+          grid-template-columns: 1fr auto 1fr;
+          align-items: center;
+          margin-bottom: 9cqw;
+          padding: 2cqw 4cqw;
+          border: .4cqw solid #385d8a;
+          border-radius: 1.2cqw;
+          background: #bdd7ee;
+          box-shadow: 0 .8cqw 1cqw #0003;
+          font-size: 2.7cqw;
+        }
+
+        .computer-page .cp-letter-org,
+        .computer-page .cp-letter-meta {
+          display: grid;
+          gap: 2.4cqw;
+        }
+
+        .computer-page .cp-letter-meta { justify-items: end; padding-inline-end: 8cqw; }
+        .computer-page .cp-letter-head img { width: 14cqw; height: 14cqw; object-fit: contain; }
+        .computer-page .cp-letter-center { text-align: center; }
+        .computer-page .cp-letter-greet { margin-top: 6cqw !important; }
+        .computer-page .cp-letter-gap { margin-top: 1.6cqw !important; }
+        .computer-page .cp-letter-body { margin-top: 6cqw !important; text-align: justify; }
+        .computer-page .cp-letter-page p.cp-letter-tall { line-height: 1.7; }
+        .computer-page .cp-letter-close { margin-top: 9cqw !important; text-align: left; }
+
+        .computer-page .cp-letter-sign {
+          display: grid;
+          justify-items: center;
+          width: max-content;
+          margin-top: 58cqw;
+          margin-inline-start: auto;
+          margin-inline-end: 6cqw;
+        }
+
+        .computer-page .cp-letter-sign small { font-size: 3cqw; font-weight: 400; }
+        .computer-page .cp-letter-sign strong { font-size: 3.9cqw; }
+
+        @media (max-width: 900px) {
+          .computer-page .cp-letter-layout { grid-template-columns: 1fr; }
+          .computer-page .cp-letter-preview { position: static; width: min(100%, 420px); margin-inline: auto; }
         }
 
         /* ───────── التحميل ───────── */
