@@ -432,6 +432,73 @@ async function exportMonthlyCards(students, grades, notes, month) {
   pdf.save(`hanan-monthly-cards-${month}.pdf`);
 }
 
+async function exportClassGrades(students, grades, { month, subject, grade, section, teacher }) {
+  const { jsPDF } = await import('jspdf');
+  await document.fonts.ready;
+  const logo = new Image();
+  logo.src = '/hanan-logo.png';
+  const hasLogo = await logo.decode().then(() => true).catch(() => false);
+  const scores = new Map(grades.filter(row => row.subject === subject).map(row => [String(row.student_id), row.score]));
+  const rows = students.map(student => {
+    const raw = scores.get(String(student.id));
+    const value = raw == null || raw === '' ? null : Number(raw);
+    return { name: student.full_name, score: Number.isFinite(value) && value >= 0 && value <= 100 && value !== null ? value : null };
+  });
+  const values = rows.filter(row => row.score !== null).map(row => row.score);
+  const passed = values.filter(value => value >= 50).length;
+  const fmt = value => value == null ? '—' : Number(value.toFixed(2)).toString();
+  const stats = [
+    ['عدد الطلاب', rows.length], ['درجات محفوظة', values.length], ['غير مدخلة', rows.length - values.length],
+    ['معدل الشعبة', fmt(values.length ? values.reduce((a,b) => a+b,0)/values.length : null)],
+    ['أعلى درجة', fmt(values.length ? Math.max(...values) : null)], ['أدنى درجة', fmt(values.length ? Math.min(...values) : null)],
+    ['ناجح (٥٠ فأكثر)', passed], ['راسب (أقل من ٥٠)', values.length-passed],
+    ['نسبة النجاح', values.length ? fmt(passed/values.length*100)+'%' : '—']
+  ];
+  const canvas = document.createElement('canvas');
+  canvas.width = 1400; canvas.height = 1980;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('تعذّر تجهيز PDF.');
+  const pdf = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4', compress:true });
+  function text(value,x,y,size=30,bold=false,align='right',max=1200,color='#173b31') {
+    ctx.direction='rtl'; ctx.textAlign=align; ctx.textBaseline='middle'; ctx.fillStyle=color;
+    ctx.font=`${bold?'700':'400'} ${size}px "IBM Plex Sans Arabic", Tahoma, Arial, sans-serif`;
+    ctx.fillText(String(value),x,y,max);
+  }
+  function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
+  const perPage=23;
+  const pages=Math.ceil(rows.length/perPage);
+  for(let page=0;page<pages;page++){
+    rect(0,0,1400,1980,'#ffffff'); rect(0,0,1400,18,'#205e49');
+    if(hasLogo) ctx.drawImage(logo,1230,55,100,100*logo.naturalHeight/logo.naturalWidth);
+    text('ثانوية حنان الأهلية للبنين',700,82,38,true,'center',1020);
+    text('كشف الدرجات الشهرية',700,145,46,true,'center');
+    text(`${subject}  |  ${grade}  |  الشعبة ${section}`,1320,218,34,true);
+    text(`الشهر: ${monthLabel(month)}  |  المعلم: ${teacher || '—'}`,1320,270,29);
+    stats.forEach(([label,value],i)=>{
+      const x=1320-(i%3)*420-400, y=310+Math.floor(i/3)*105;
+      rect(x,y,400,90,'#edf5f0');
+      text(label,x+385,y+25,24,false,'right',370);
+      text(value,x+385,y+62,34,true,'right',370);
+    });
+    text('الإحصائيات للدرجات المحفوظة فقط؛ الدرجة غير المدخلة لا تُحسب صفراً.',1320,650,23,false);
+    rect(80,685,1240,55,'#205e49');
+    text('ت',1260,712,27,true,'center',100,'#ffffff');
+    text('اسم الطالب',1180,712,28,true,'right',780,'#ffffff');
+    text('الدرجة / ١٠٠',260,712,27,true,'center',330,'#ffffff');
+    rows.slice(page*perPage,(page+1)*perPage).forEach((row,i)=>{
+      const y=740+i*47;
+      rect(80,y,1240,47,i%2?'#f0f5f2':'#ffffff');
+      text(page*perPage+i+1,1260,y+23,25,false,'center',100);
+      text(row.name,1180,y+23,28,false,'right',720);
+      text(row.score===null?'غير مدخلة':fmt(row.score),260,y+23,27,true,'center',330);
+    });
+    text(`صفحة ${page+1} / ${pages}`,700,1920,25,false,'center');
+    if(page) pdf.addPage();
+    pdf.addImage(canvas.toDataURL('image/png'),'PNG',0,0,210,297,undefined,'FAST');
+  }
+  pdf.save(`درجات-${subject}-${grade}-${section}-${month}.pdf`);
+}
+
 export default function MonthlyGrades({ mode = 'teacher' }) {
   const admin = mode === 'computer';
   const account = useTeacher();
@@ -705,6 +772,25 @@ export default function MonthlyGrades({ mode = 'teacher' }) {
     }
   }
 
+  const classStudents = roster.filter(student => student.grade === grade && student.section === section);
+  const canExportClass = !admin && !!account && active && !!grade && !!section && !!subject && classStudents.length > 0 && account.assignments.some(a => a.subject === subject && a.grade === grade && a.section === section);
+
+  async function downloadClass() {
+    if (!canExportClass || busy || changedCount) return;
+    setExporting(true);
+    setMessage('جارٍ تجهيز كشف الدرجات…');
+    try {
+      const freshGrades = await request(`/api/grades?${new URLSearchParams({ month, subject })}`);
+      if (!Array.isArray(freshGrades)) throw new Error('تعذّر قراءة الدرجات.');
+      await exportClassGrades(classStudents, freshGrades, { month, subject, grade, section, teacher: account.name });
+      setMessage('تم تجهيز كشف درجات الشعبة.');
+    } catch (cause) {
+      setMessage(cause.message || 'تعذّر تنزيل كشف الدرجات.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   async function download() {
     if (!active || busy || changedCount || !visible.length) return;
 
@@ -887,6 +973,12 @@ export default function MonthlyGrades({ mode = 'teacher' }) {
               <strong>{completed} / {expected}</strong>
               <span>درجة محفوظة</span>
             </div>
+
+            {canExportClass && (
+              <button type="button" className="monthly-primary" disabled={busy || !!changedCount} onClick={downloadClass}>
+                {exporting ? 'جارٍ تجهيز PDF…' : 'تنزيل كشف الدرجات PDF'}
+              </button>
+            )}
 
             {admin && (
               <button
