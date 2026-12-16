@@ -283,6 +283,7 @@ export default function TeacherPage() {
             الدرجات الشهرية
             <span aria-hidden="true">←</span>
           </Link>
+        <Link href="/teacher/questions" className="teacher-tab" onClick={handleNavigation}>إنشاء الأسئلة ←</Link>
         </nav>
 
         <section className="teacher-intro" aria-labelledby="teacher-title">
